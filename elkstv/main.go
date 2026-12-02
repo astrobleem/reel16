@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"html"
 	"io"
 	"net"
 	"net/http"
@@ -20,6 +21,80 @@ import (
 const defaultPort = 8086
 const maxMovies = 16
 const maxHeaders = 4096
+
+type bookmark struct{ title, host, path string }
+
+// Only -https opts into this starter list. -https-host by itself remains
+// an exact custom allowlist, and file-only mode never enables the bridge.
+var starterSites = []bookmark{
+	{"Example Domain", "example.org", "/"},
+	{"IANA reserved domains", "www.iana.org", "/domains/reserved"},
+	{"HTTP/1.0 specification (text)", "www.rfc-editor.org", "/rfc/rfc1945.txt"},
+}
+
+func bridgeSetup(starters, anyPublic bool, custom []string) (http.Handler, []bookmark, error) {
+	if !starters && !anyPublic && len(custom) == 0 {
+		return nil, nil, nil
+	}
+	var bookmarks []bookmark
+	if starters || anyPublic {
+		bookmarks = append(bookmarks, starterSites...)
+	}
+	hosts := make([]string, 0, len(bookmarks)+len(custom))
+	for _, b := range bookmarks {
+		hosts = append(hosts, b.host)
+	}
+	for _, name := range custom {
+		host := strings.ToLower(name)
+		if !slices.Contains(hosts, host) {
+			bookmarks = append(bookmarks, bookmark{host, host, "/"})
+			hosts = append(hosts, host)
+		}
+	}
+	bridge, err := newPublicBridge(hosts, anyPublic)
+	if err != nil {
+		return nil, nil, err
+	}
+	var page strings.Builder
+	page.WriteString("<html><head><title>elksTV HTTPS</title></head><body><h1>elksTV HTTPS</h1>")
+	page.WriteString("<p>Choose a public site. elksTV checks its HTTPS connection; this LAN connection is plain HTTP. Do not use it for passwords or sign-ins.</p>")
+	if anyPublic {
+		page.WriteString("<form method=\"get\" action=\"/https/\"><label>Public HTTPS URL <input name=\"url\" type=\"text\" size=\"40\"></label><input type=\"submit\" value=\"Open\"></form><p>Or add the host and path to this start-page address.</p>")
+	}
+	page.WriteString("<ul>")
+	for _, b := range bookmarks {
+		fmt.Fprintf(&page, "<li><a href=\"/https/%s%s\">%s</a></li>", html.EscapeString(b.host), html.EscapeString(b.path), html.EscapeString(b.title))
+	}
+	page.WriteString("</ul></body></html>")
+	body := page.String()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/https/" {
+			bridge.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.RawQuery != "" {
+			if !anyPublic || len(r.URL.RawQuery) > 3*bridgeMaxURL {
+				http.Error(w, "URL entry requires public HTTPS mode", http.StatusBadRequest)
+				return
+			}
+			target, ok := bridge.submittedURL(r.URL.Query().Get("url"))
+			if !ok {
+				http.Error(w, "enter a public https:// URL without credentials or port", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			w.Header().Set("Location", target)
+			w.WriteHeader(http.StatusSeeOther)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, body)
+		}
+	}), bookmarks, nil
+}
 
 type movie struct {
 	file  *os.File
@@ -216,6 +291,8 @@ func run(args []string, out, errs io.Writer) error {
 	bind := f.String("bind", "", "host LAN IPv4; inferred if only one is available")
 	port := f.Int("port", defaultPort, "listening TCP port")
 	clientFlag := f.String("client", "", "optional ELKS client IPv4 to allow")
+	starters := f.Bool("https", false, "enable the public HTTPS bridge with starter bookmarks")
+	anyPublic := f.Bool("https-any", false, "allow any public HTTPS hostname on this trusted LAN")
 	var hosts list
 	f.Var(&hosts, "https-host", "allow this exact public HTTPS host (repeat as needed)")
 	f.Usage = func() {
@@ -228,7 +305,7 @@ func run(args []string, out, errs io.Writer) error {
 		}
 		return err
 	}
-	if f.NArg() == 0 && len(hosts) == 0 {
+	if f.NArg() == 0 && len(hosts) == 0 && !*starters && !*anyPublic {
 		f.Usage()
 		return errors.New("select a movie or enable a specific HTTPS host")
 	}
@@ -251,12 +328,9 @@ func run(args []string, out, errs io.Writer) error {
 		return err
 	}
 	defer closeMovies(movies)
-	var bridge http.Handler
-	if len(hosts) != 0 {
-		bridge, err = newBridge(hosts)
-		if err != nil {
-			return err
-		}
+	bridge, bookmarks, err := bridgeSetup(*starters, *anyPublic, hosts)
+	if err != nil {
+		return err
 	}
 	listener, err := net.Listen("tcp4", net.JoinHostPort(ip.String(), strconv.Itoa(*port)))
 	if err != nil {
@@ -275,10 +349,13 @@ func run(args []string, out, errs io.Writer) error {
 		m := movies[name]
 		fmt.Fprintf(out, "\n%q (%d bytes):\n  urlget %s/%s > %s\n", m.label, m.size, base, name, strings.ToLower(name))
 	}
-	if len(hosts) != 0 {
-		fmt.Fprintln(out, "\nPublic HTTPS bridge (no logins):")
-		for _, host := range hosts {
-			fmt.Fprintf(out, "  %s/https/%s/\n", base, strings.ToLower(host))
+	if bridge != nil {
+		if *anyPublic {
+			fmt.Fprintln(out, "\nAny public HTTPS hostname enabled. Only use on a trusted LAN; -client can restrict it to one ELKS machine.")
+		}
+		fmt.Fprintf(out, "\nPublic HTTPS start page (no logins): %s/https/\n", base)
+		for _, b := range bookmarks {
+			fmt.Fprintf(out, "  %s: %s/https/%s%s\n", b.title, base, b.host, b.path)
 		}
 	}
 	srv := &http.Server{

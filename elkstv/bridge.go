@@ -26,21 +26,27 @@ const (
 )
 
 type httpsBridge struct {
-	hosts      map[string]struct{}
-	client     *http.Client
-	slots      chan struct{}
-	lookup     func(context.Context, string) ([]net.IPAddr, error)
-	dialIP     func(context.Context, string, string) (net.Conn, error)
-	localAddrs func() ([]net.Addr, error)
+	allowPublic bool
+	hosts       map[string]struct{}
+	client      *http.Client
+	slots       chan struct{}
+	lookup      func(context.Context, string) ([]net.IPAddr, error)
+	dialIP      func(context.Context, string, string) (net.Conn, error)
+	localAddrs  func() ([]net.Addr, error)
 }
 
 func newBridge(hosts []string) (http.Handler, error) {
+	return newPublicBridge(hosts, false)
+}
+
+func newPublicBridge(hosts []string, anyPublic bool) (*httpsBridge, error) {
 	b := &httpsBridge{
-		hosts:      make(map[string]struct{}, len(hosts)),
-		slots:      make(chan struct{}, 12),
-		lookup:     net.DefaultResolver.LookupIPAddr,
-		localAddrs: net.InterfaceAddrs,
-		dialIP:     (&net.Dialer{Timeout: 4 * time.Second}).DialContext,
+		allowPublic: anyPublic,
+		hosts:       make(map[string]struct{}, len(hosts)),
+		slots:       make(chan struct{}, 12),
+		lookup:      net.DefaultResolver.LookupIPAddr,
+		localAddrs:  net.InterfaceAddrs,
+		dialIP:      (&net.Dialer{Timeout: 4 * time.Second}).DialContext,
 	}
 	for _, host := range hosts {
 		name, ok := bridgeHost(host)
@@ -140,7 +146,7 @@ func (b *httpsBridge) permits(s string) (string, bool) {
 		return "", false
 	}
 	_, ok = b.hosts[host]
-	return host, ok
+	return host, ok || b.allowPublic
 }
 
 func (b *httpsBridge) dial(ctx context.Context, network, address string) (net.Conn, error) {
@@ -230,6 +236,20 @@ func (b *httpsBridge) requestURL(r *http.Request) (*url.URL, bool) {
 		Scheme: "https", Host: host, Path: decoded, RawPath: rawPath,
 		RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery,
 	}, true
+}
+
+// A submitted address becomes a same-origin redirect, never an open
+// external redirect or a transfer of browser credentials.
+func (b *httpsBridge) submittedURL(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if len(s) > bridgeMaxURL {
+		return "", false
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Opaque != "" {
+		return "", false
+	}
+	return b.rewrite(u, s)
 }
 
 // Resolve relative links at the upstream URL before mounting them locally.

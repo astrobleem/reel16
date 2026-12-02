@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -148,5 +149,69 @@ func TestHostGuard(t *testing.T) {
 	req.Host = "10.0.2.2"
 	if !hostOkay(req, netip.MustParseAddr("127.0.0.1"), 8086) {
 		t.Fatal("QEMU loopback alias rejected")
+	}
+}
+
+func TestHTTPSStarters(t *testing.T) {
+	if h, links, err := bridgeSetup(false, false, nil); err != nil || h != nil || len(links) != 0 {
+		t.Fatal("HTTPS was enabled without opt-in")
+	}
+	h, links, err := bridgeSetup(true, false, []string{"EXAMPLE.ORG", "example.net"})
+	if err != nil || len(links) != len(starterSites)+1 {
+		t.Fatalf("starters plus custom: %v, %v", links, err)
+	}
+	r := httptest.NewRequest("GET", "/https/", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body := w.Body.String()
+	if w.Code != 200 || !strings.Contains(body, "/https/example.org/") ||
+		!strings.Contains(body, "/https/example.net/") || !strings.Contains(body, "Do not use it for passwords") {
+		t.Fatalf("invalid starter page: %d %s", w.Code, body)
+	}
+	h, links, err = bridgeSetup(false, false, []string{"example.net"})
+	if err != nil || len(links) != 1 {
+		t.Fatalf("custom only: %v, %v", links, err)
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if strings.Contains(w.Body.String(), "example.org") {
+		t.Fatal("default hosts enabled for custom-only bridge")
+	}
+	r = httptest.NewRequest("GET", "/https/example.org/", nil)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("starter host unexpectedly permitted: %d", w.Code)
+	}
+	if _, _, err = bridgeSetup(true, false, []string{"https://bad.example"}); err == nil {
+		t.Fatal("invalid custom host accepted")
+	}
+}
+
+func TestHTTPSAnyStarterForm(t *testing.T) {
+	h, links, err := bridgeSetup(false, true, nil)
+	if err != nil || len(links) != len(starterSites) {
+		t.Fatalf("defaults: %v", err)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/https/", nil))
+	if !strings.Contains(w.Body.String(), "<form") {
+		t.Fatal("no URL box for public HTTPS")
+	}
+	for _, tc := range []struct {
+		raw, want string
+		code      int
+	}{
+		{"https%3A%2F%2Fexample.net%2Fdoc%3Fx%3D1", "/https/example.net/doc?x=1", 303},
+		{"http%3A%2F%2Fexample.net%2F", "", 400},
+		{"https%3A%2F%2F127.0.0.1%2F", "", 400},
+		{"https%3A%2F%2Fexample.net%3A8443%2F", "", 400},
+		{"https%3A%2F%2Fname%3Apass%40example.net%2F", "", 400},
+	} {
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/https/?url="+tc.raw, nil))
+		if w.Code != tc.code || w.Header().Get("Location") != tc.want {
+			t.Fatalf("input %q: got %d %q", tc.raw, w.Code, w.Header().Get("Location"))
+		}
 	}
 }

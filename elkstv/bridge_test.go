@@ -323,3 +323,23 @@ func TestBridgeResponseBoundsAndTypes(t *testing.T) {
 		t.Errorf("stall resulted in %d, want 502", w.Code)
 	}
 }
+
+func TestPublicModeStillDeniesPrivateDNS(t *testing.T) {
+	b, err := newPublicBridge(nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := b.permits("example.net"); !ok {
+		t.Fatal("public DNS name needs no explicit allowlist in this mode")
+	}
+	b.lookup = func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("192.168.88.42")}}, nil
+	}
+	b.dialIP = func(context.Context, string, string) (net.Conn, error) {
+		t.Fatal("proxy tried to dial private DNS result")
+		return nil, nil
+	}
+	if _, err := b.dial(context.Background(), "tcp", "example.net:443"); err == nil {
+		t.Fatal("private origin allowed")
+	}
+}

@@ -79,19 +79,30 @@ demo is 2,059,520 bytes. Stop elksTV with **Ctrl+C** when you're done.
 
 ### Optional HTTPS bridge for WebNX
 
-The bridge is off unless you name a host. Run elksTV with an exact public
-site you'd like to browse, with or without a movie:
+File sharing does not turn on the bridge. Choose one of these modes:
+
+- `-https`: Enable starter bookmarks for Example Domain, IANA, and the
+  HTTP/1.0 specification.
+- `-https-host example.org`: Allow only the exact host you name. Repeat
+  `-https-host` for more hosts or combine it with `-https`.
+- `-https-any`: Allow any public HTTPS hostname. The start page adds a
+  box for pasting an HTTPS URL. On a shared LAN, use `-client` to limit
+  access to your ELKS machine.
+
+For example, on the modern computer:
 
 ```sh
-./elksTV -bind 192.168.1.50 -https-host example.org
+./elksTV -https -bind 192.168.1.50
 ```
 
-Use `.\elksTV.exe` instead on Windows. Open
-`http://192.168.1.50:8086/https/example.org/` in WebNX. elksTV checks the
-upstream TLS certificate; your connection from ELKS to elksTV is still
-plain HTTP. This is for basic public pages, not sign-ins, passwords, or
-JavaScript-heavy sites. Repeat `-https-host` for other exact hosts you
-want to allow. Links to unlisted hosts don't go through the bridge.
+Use `.\elksTV.exe` instead on Windows. Open the printed start page,
+`http://192.168.1.50:8086/https/`, in WebNX. You can also enter a direct
+bridge URL such as `http://192.168.1.50:8086/https/example.org/`. The
+modern computer verifies the site's TLS certificate. The connection
+from ELKS to elksTV is plain HTTP, so don't use it for passwords or
+sign-ins. Private destinations, IP literals and nonstandard HTTPS ports
+are rejected even in `-https-any` mode. This is for basic pages, links
+and images, not JavaScript-heavy sites.
 
 ### Offline
 
