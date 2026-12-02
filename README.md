@@ -83,7 +83,7 @@ guest can see.
 
 ## 3. Play it in Nano-X
 
-Get the ELKS player from the [demo release](https://github.com/astrobleem/reel16/releases/tag/demo-little-crossing)
+[Download the ELKS player](https://github.com/astrobleem/reel16/releases/download/demo-little-crossing/reel16)
 or build it below. Copy it to ELKS using FAT or FTP for the initial setup.
 With Nano-X running and the player and movie in the current directory:
 
@@ -92,6 +92,7 @@ chmod +x reel16
 ./reel16 MOVIE.R16
 ```
 
+If your FAT volume shows `movie.r16` in lowercase, use that name.
 Press **Esc** to close the player. For sound, ELKS needs a Sound Blaster
 driver and `/dev/dsp`. If you don't have that, run
 `./reel16 -m MOVIE.R16` for silent playback. The movie plays from a
