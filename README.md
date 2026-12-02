@@ -40,46 +40,68 @@ Archive.org files directly. Use media you have permission to download.
 
 ## 2. Get the file onto ELKS
 
-**On a trusted LAN:** Run the one-file helper on the modern computer.
-Replace `192.168.1.50` with that computer's LAN IPv4 address. Leave this
-window open while ELKS downloads the file.
+### Use elksTV on Windows or Mac
 
-**Windows ([PowerShell helper](transfer/Serve-Reel16.ps1)):**
+Run elksTV on a modern computer on the same trusted LAN. The Windows
+and Mac apps use the same code and options, with no runtime or
+interpreter needed to run a built binary. [Build from source](#build-elkstv-from-source).
+
+Windows PowerShell:
 
 ```powershell
-powershell.exe -NoProfile -File .\transfer\Serve-Reel16.ps1 -Movie ".\MOVIE.R16" -Bind 192.168.1.50
+.\elksTV.exe -bind 192.168.1.50 ".\The Little Crossing.R16" ".\Other Movie.R16"
 ```
 
-**Mac ([system Perl helper](transfer/serve-reel16.pl), if Perl is present):**
+Mac Terminal:
 
 ```sh
-/usr/bin/perl transfer/serve-reel16.pl "./MOVIE.R16" 192.168.1.50
+./elksTV -bind 192.168.1.50 "./The Little Crossing.R16" "./Other Movie.R16"
 ```
 
-If your Mac doesn't have Perl but has Python 3, put only the movie in an
-empty folder, name it `MOVIE.R16`, enter that folder, and run
-`python3 -m http.server 8086 --bind 192.168.1.50`. The Python server
-shares the whole folder, unlike the one-file helper.
+Replace the address with your modern computer's LAN IPv4. You can omit
+`-bind` when there is only one private IPv4. Use `-client` followed by
+your ELKS machine's LAN IPv4 to restrict access to that one computer.
+If Windows prompts, allow private-network access only. Do not forward
+elksTV's port to the internet.
 
-**On ELKS**, with networking up and space on a writable disk:
+elksTV serves only the movie files named on the command line. It prints a
+separate ELKS download command for each one. A single movie is called
+`MOVIE.R16` on the wire; several become `MOVIE1.R16`, `MOVIE2.R16`,
+and so on. Run the printed command on ELKS with networking up:
 
 ```sh
-urlget http://192.168.1.50:8086/MOVIE.R16 > MOVIE.R16
-ls -l MOVIE.R16
+urlget http://192.168.1.50:8086/MOVIE1.R16 > movie1.r16
+ls -l movie1.r16
 ```
 
-Compare the size with the source before playing. The demo is 2,059,520
-bytes. Stop the host with **Ctrl+C** when done. The helpers serve only
-the selected file; don't forward the port to the internet. See the
-[ELKS file transfer guide](https://github.com/ghaerr/elks/wiki/Networking:-File-Transfers)
-for setting up networking or using FTP instead. If Windows prompts,
-allow it only on your private network.
+Compare the file size with the number elksTV printed. The Little Crossing
+demo is 2,059,520 bytes. Stop elksTV with **Ctrl+C** when you're done.
 
-**Offline:** Copy the file to a DOS/FAT volume that your ELKS machine
-can mount and copy it from there. If you boot a disk image from a
-PicoMEM SD card, files dropped beside the image aren't automatically
-visible inside ELKS. Use a separate FAT data image or volume that the
-guest can see.
+### Optional HTTPS bridge for WebNX
+
+The bridge is off unless you name a host. Run elksTV with an exact public
+site you'd like to browse, with or without a movie:
+
+```sh
+./elksTV -bind 192.168.1.50 -https-host example.org
+```
+
+Use `.\elksTV.exe` instead on Windows. Open
+`http://192.168.1.50:8086/https/example.org/` in WebNX. elksTV checks the
+upstream TLS certificate; your connection from ELKS to elksTV is still
+plain HTTP. This is for basic public pages, not sign-ins, passwords, or
+JavaScript-heavy sites. Repeat `-https-host` for other exact hosts you
+want to allow. Links to unlisted hosts don't go through the bridge.
+
+### Offline
+
+Copy the file to a DOS/FAT volume the ELKS machine can mount, then copy
+it from there. If you boot a disk image from a PicoMEM SD card, files
+dropped beside the image aren't visible inside ELKS. Use a separate FAT
+data image or volume the guest can see.
+
+For networking setup and FTP, see the
+[ELKS file transfer guide](https://github.com/ghaerr/elks/wiki/Networking:-File-Transfers).
 
 ## 3. Play it in Nano-X
 
@@ -129,3 +151,16 @@ python3 MUXPCM.PY MOVIE.WZD TRACK.PCM MOVIE.R16
 ```
 
 The host command-line exporter also accepts `--embed-pcm TRACK.PCM`.
+
+## Build elksTV from source
+
+Use Go 1.26 or newer on the modern computer:
+
+```sh
+cd elkstv
+go test ./...
+go build -trimpath -o elksTV .
+```
+
+On Windows use `-o elksTV.exe` instead. Neither Go nor elksTV runs on the
+ELKS machine.
