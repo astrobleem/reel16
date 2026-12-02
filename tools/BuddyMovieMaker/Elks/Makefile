@@ -1,0 +1,38 @@
+# Native ELKS ia16 compiler and stock matching elks-libc must be on PATH.
+CC = ia16-elf-gcc
+OUT ?= build
+CFLAGS = -Os -march=i8086 -mtune=i8086 -mcmodel=small -melks-libc -mregparmcall -Wall -Wextra
+all: $(OUT)/buddy160
+$(OUT)/buddy160: buddy.c backend.c backend.h sound.h cache.c walk.h runs.S
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -maout-heap=0x6000 -maout-stack=0x1000 buddy.c backend.c cache.c runs.S -o $@
+# Original GPL synthetic WZR1 clip; the movie is identical for DOS and ELKS.
+# Copy buddy160 and demo/MOVIE.WZD to ELKS; run buddy160 [-p] MOVIE.WZD.
+# -p is opt-in, at most 60K frame data, with startup cost reported separately.
+demo: $(OUT)/demo/MOVIE.WZD
+$(OUT)/demo/MOVIE.WZD:
+	mkdir -p $(OUT)
+	python3 ../Cga/DEMO.PY $(OUT)/demo
+
+pcmdemo: $(OUT)/demo/MOVIE.PCM
+$(OUT)/demo/MOVIE.PCM: $(OUT)/demo/MOVIE.WZD
+	python3 PCMDEMO.PY $< $@
+
+reel16demo: $(OUT)/demo/MOVIE.R16
+$(OUT)/demo/MOVIE.R16: $(OUT)/demo/MOVIE.WZD $(OUT)/demo/MOVIE.PCM
+	python3 MUXPCM.PY $^ $@
+
+.PHONY: all demo pcmdemo reel16demo
+
+# NX is an optional client. Point MW to the src/ of a matching ELKS
+# Microwindows build; neither a patched server nor a graphics device is needed
+# in the client. -s, if used, saves the 8000 packed CGA pixel pairs.
+nx: $(OUT)/reel16 $(OUT)/buddynx
+$(OUT)/buddynx: $(OUT)/reel16
+	cp $< $@
+$(OUT)/reel16: buddy.c backend-nx.c backend.h sound.c sound.h cache.c walk.h runs.S $(MW)/lib/libnano-X.a
+	mkdir -p $(OUT)
+	$(CC) $(filter-out -mregparmcall,$(CFLAGS)) -DELKS=1 -DBUDDY_NANOX -I$(MW)/include \
+	    -maout-heap=0x6000 -maout-stack=0x1000 \
+	    buddy.c backend-nx.c sound.c cache.c runs.S $(MW)/lib/libnano-X.a -o $@
+.PHONY: nx

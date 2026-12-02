@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Turn a local video into a 16-color .R16 file for Reel16. No video uploads.">
+<title>Reel16 Encoder</title>
+<link rel="stylesheet" href="style.css">
+<script src="codec.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<div class="shell">
+  <header class="masthead">
+    <div class="identity">
+      <svg class="mark" width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
+        <rect x="1" y="1" width="32" height="32" rx="5" fill="none" stroke="currentColor" stroke-width="2"/>
+        <path d="M9 8v18m16-18v18M5 11h4m-4 6h4m-4 6h4m16-12h4m-4 6h4m-4 6h4" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <path d="M13 11l9 6-9 6z" fill="currentColor"/>
+      </svg>
+      <span>REEL16 <span class="brand-type">/ TOOLS</span></span>
+    </div>
+    <span class="local"><span class="lamp"></span> LOCAL ENCODING</span>
+  </header>
+
+  <main>
+    <div class="intro">
+      <h1>Reel16 Encoder<span>.</span></h1>
+      <p>Turn a video into a 16-color <strong>.R16</strong> file for Reel16.<br class="wide"> Your video stays on this device.</p>
+    </div>
+
+    <form id="encoder-form" class="workbench" novalidate>
+      <section class="controls" aria-label="Encoder settings">
+        <div class="section-title"><span class="ordinal">01</span><h2>Choose a video</h2></div>
+        <label class="drop-zone" id="drop-zone" for="file">
+          <svg class="upload" viewBox="0 0 24 24" width="23" height="23" aria-hidden="true">
+            <path d="M12 15V3m-4 4 4-4 4 4M5 13v7h14v-7" stroke="currentColor" stroke-width="1.65" fill="none"/>
+          </svg>
+          <span class="file-title" id="file-title">Browse or drop a video</span>
+          <span class="file-sub" id="file-sub">MP4, WebM, or any video your browser can play</span>
+          <input id="file" type="file" accept="video/*,.mp4,.webm,.mov,.m4v,.ogv,.mkv" aria-describedby="file-sub">
+        </label>
+        <button id="sample" type="button" class="sample" hidden>Try the built-in sample <span aria-hidden="true">↗</span></button>
+
+        <div class="callout-import" id="local-import" hidden>
+          <label for="youtube-url">Or import a YouTube video</label>
+          <div class="url-controls">
+            <input id="youtube-url" placeholder="https://www.youtube.com/watch?v=…" type="url" inputmode="url" autocomplete="off" spellcheck="false" aria-describedby="import-note">
+            <button id="import-video" type="button">Import</button>
+          </div>
+          <p id="import-note" class="field-note">Use videos you have permission to download.</p>
+        </div>
+        <p id="local-tip" class="field-note local-tip">For YouTube URLs, use the optional Windows local companion.</p>
+
+        <div class="section-title second"><span class="ordinal">02</span><h2>Set the playback options</h2></div>
+        <div class="selector-grid">
+          <label for="fps">Frame rate
+            <select id="fps">
+              <option value="4">4 fps · recommended</option>
+              <option value="8">8 fps · smoother</option>
+              <option value="2">2 fps · lightest</option>
+            </select>
+          </label>
+          <label for="dither">Color rendering
+            <select id="dither">
+              <option value="ordered">Ordered dither</option>
+              <option value="diffuse">Error diffusion</option>
+              <option value="nearest">No dithering</option>
+            </select>
+          </label>
+        </div>
+        <label for="audio-mode" class="audio-mode">Audio
+          <select id="audio-mode" aria-describedby="audio-note">
+            <option value="video">Use video’s audio</option>
+            <option value="silent">No audio</option>
+            <option value="separate">Use a separate audio file</option>
+          </select>
+        </label>
+        <p id="audio-note" class="field-note">Uses the original track if your browser can decode it.</p>
+        <label class="audio-file" id="audio-file-control" hidden for="audio-file">Audio file
+          <input type="file" id="audio-file" accept="audio/*,.wav,.mp3,.ogg,.m4a,.aac,.flac">
+        </label>
+      </section>
+      
+      <section class="preview" aria-label="Preview">
+        <div class="preview-bar">
+          <h2><span class="target-icon" aria-hidden="true"></span><span id="preview-label">Preview</span></h2>
+          <span>160 × 100</span>
+        </div>
+        <div class="screen">
+          <canvas id="preview" width="160" height="100" aria-label="Video preview" hidden></canvas>
+          <div class="screen-empty" id="empty-preview">
+            <span class="screen-frame"><span></span></span>
+            <span>No video loaded</span>
+          </div>
+        </div>
+        <div class="swatches" aria-label="16-color RGBI palette">
+          <i style="--swatch:#000000"></i><i style="--swatch:#0000aa"></i><i style="--swatch:#00aa00"></i><i style="--swatch:#00aaaa"></i>
+          <i style="--swatch:#aa0000"></i><i style="--swatch:#aa00aa"></i><i style="--swatch:#aa5500"></i><i style="--swatch:#aaaaaa"></i>
+          <i style="--swatch:#555555"></i><i style="--swatch:#5555ff"></i><i style="--swatch:#55ff55"></i><i style="--swatch:#55ffff"></i>
+          <i style="--swatch:#ff5555"></i><i style="--swatch:#ff55ff"></i><i style="--swatch:#ffff55"></i><i style="--swatch:#ffffff"></i>
+        </div>
+        <div class="spec"><span>R161 · 16 colors</span><span id="source-detail">Waiting for a video</span></div>
+      </section>
+      
+      <div class="action-area">
+        <div class="status-wrap">
+          <p id="status" class="status" role="status" aria-live="polite">Choose a video to get started.</p>
+          <div class="progress-wrap" id="progress-wrap" hidden>
+            <progress id="progress" max="100" value="0" aria-label="Encoding progress"></progress>
+            <span id="progress-pct">0%</span>
+          </div>
+        </div>
+        <div class="actions" id="actions">
+          <button id="cancel" type="button" class="secondary" hidden>Cancel</button>
+          <button id="encode" type="submit" disabled>Encode .R16 <span aria-hidden="true">↗</span></button>
+          <a id="save" class="save" hidden>Save .R16 <span aria-hidden="true">↓</span></a>
+        </div>
+      </div>
+    </form>
+    <video id="video" preload="auto" muted playsinline hidden></video>
+  </main>
+
+  <footer>
+    <span><span class="footer-icon" aria-hidden="true">◈</span> Made for Reel16</span>
+    <span>160 × 100 &nbsp; / &nbsp; 2, 4 or 8 fps &nbsp; / &nbsp; 8 kHz mono</span>
+  </footer>
+</div>
+</body>
+</html>
