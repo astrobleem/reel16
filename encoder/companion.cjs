@@ -8,6 +8,7 @@ const {mkdtemp,rm,stat,open} = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
 const {pipeline} = require("node:stream/promises");
+const {Readable, Transform} = require("node:stream");
 
 const fileTypes = new Map([
   ["/","text/html; charset=utf-8"],["/index.html","text/html; charset=utf-8"],
@@ -35,6 +36,42 @@ function canonical(raw) {
   }
   return /^[A-Za-z0-9_-]{11}$/.test(id||"") ? "https://www.youtube.com/watch?v="+id : null;
 }
+function archiveURL(raw) {
+  let u;try {u=new URL(raw.trim());} catch {return null;}
+  if(u.protocol!=="https:"||u.hostname!=="archive.org"||u.port||u.username||u.password)return null;
+  const bits=u.pathname.slice(1).split("/");
+  let plain;try {plain=bits.map(decodeURIComponent);}catch{return null;}
+  if(plain.length<3 || plain.length>9 || plain[0]!=="download" ||
+     !/^[A-Za-z0-9_.-]{1,100}$/.test(plain[1]) ||
+     plain.some(x=>!x||x==="."||x===".."||/[\\/\u0000-\u001f]/.test(x)) ||
+     !/\.(mp4|webm)$/i.test(plain.at(-1))) return null;
+  return "https://archive.org/"+plain.map(encodeURIComponent).join("/");
+}
+async function fetchArchive(url,file,signal) {
+  const {createWriteStream}=require("node:fs");
+  let response;
+  for(let i=0;i<5;i++){
+    response=await fetch(url,{redirect:"manual",credentials:"omit",signal});
+    if(![301,302,303,307,308].includes(response.status))break;
+    const loc=response.headers.get("location");
+    if(response.body)await response.body.cancel();
+    if(!loc)throw new Error("Archive file moved without an address");
+    const next=new URL(loc,url);
+    if(next.protocol!=="https:"||next.port||next.username||next.password||
+       !(next.hostname==="archive.org"||next.hostname.endsWith(".archive.org")))
+      throw new Error("Refused an unexpected Archive redirect");
+    url=next.href;
+  }
+  if(!response?.ok||!response.body||Number(response.headers.get("content-length")||0)>maxBytes)
+    throw new Error("Archive file is unavailable or exceeds 100 MB");
+  let total=0; const cap=new Transform({transform(chunk,_,done){
+    total+=chunk.length;
+    if(total>maxBytes)done(new Error("Archive file exceeds 100 MB"));
+    else done(null,chunk);
+  }});
+  await pipeline(Readable.fromWeb(response.body),cap,createWriteStream(file,{flags:"wx"}),{signal});
+}
+
 async function fetchMp4(yt, link, file, signal) {
   const deno=findTool("deno"), engine=deno?"deno:"+deno:"node:"+process.execPath;
   const argv=["--ignore-config","--no-plugin-dirs","--no-playlist","--no-progress","--no-part","--no-mtime",
@@ -56,24 +93,25 @@ async function request(req,res,origin,token,yt) {
   res.setHeader("X-Content-Type-Options","nosniff");
   res.setHeader("Cross-Origin-Resource-Policy","same-origin");
   res.setHeader("Referrer-Policy","no-referrer");
-  res.setHeader("Content-Security-Policy","default-src 'self'; media-src 'self' blob:; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+  res.setHeader("Content-Security-Policy","default-src 'self'; media-src 'self' blob:; img-src 'self' blob: data:; connect-src 'self' https://archive.org https://*.archive.org; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
   if(req.url==="/local/status" && req.method==="GET") {
-    return send(res,200,JSON.stringify({youtube:!!yt,token}),"application/json");
+    return send(res,200,JSON.stringify({youtube:!!yt,archive:true,token}),"application/json");
   }
-  if(req.url==="/local/youtube") {
+  if(req.url==="/local/youtube"||req.url==="/local/archive") {
+    const archive=req.url==="/local/archive";
     if(req.method!=="POST") return send(res,405,"Use POST.");
     const key=Buffer.from(req.headers["x-reel16-token"]||"");
     if(req.headers.origin!==origin||key.length!==token.length||!timingSafeEqual(key,Buffer.from(token))) {
       return send(res,403,"Import must come from this Reel16 window.");
     }
-    if(!yt) return send(res,503,"Place the official yt-dlp executable beside this launcher, then restart.");
+    if(!archive&&!yt) return send(res,503,"Place the official yt-dlp executable beside this launcher, then restart.");
     let body="", url;
     try {
       for await(const chunk of req){body+=chunk.toString();if(body.length>4096){send(res,413,"Request too large.");return;}}
-      url=canonical(JSON.parse(body).url);
+      url=(archive?archiveURL:canonical)(JSON.parse(body).url);
     } catch {}
-    if(!url) return send(res,400,"Enter one HTTPS YouTube video link, not a channel or playlist.");
-    if(busy) return send(res,429,"Another YouTube import is already running.");
+    if(!url) return send(res,400,archive?"Choose a public Archive.org MP4 or WebM file.":"Enter one HTTPS YouTube video link, not a channel or playlist.");
+    if(busy) return send(res,429,"Another import is already running.");
     busy=true;
     const ctrl=new AbortController();
     const timer=setTimeout(()=>ctrl.abort(),240000);
@@ -81,20 +119,22 @@ async function request(req,res,origin,token,yt) {
     let temp;
     try {
       temp=await mkdtemp(path.join(os.tmpdir(),"reel16-import-"));
-      const file=path.join(temp,"video.mp4");
-      await fetchMp4(yt,url,file,ctrl.signal);
+      const webm=archive&&/\.webm$/i.test(url);
+      const file=path.join(temp,webm?"video.webm":"video.mp4");
+      if(archive)await fetchArchive(url,file,ctrl.signal);
+      else await fetchMp4(yt,url,file,ctrl.signal);
       const info=await stat(file);
       if(!info.isFile()||info.size<12||info.size>maxBytes) throw new Error("Bad media size");
       const fd=await open(file,"r");
       try {
         const b=Buffer.alloc(12);
         await fd.read(b,0,12,0);
-        if(b.toString("ascii",4,8)!=="ftyp") throw new Error("Not an MP4");
+        if(webm?b.readUInt32BE(0)!==0x1a45dfa3:b.toString("ascii",4,8)!=="ftyp") throw new Error("Not a supported video");
       } finally { await fd.close(); }
-      res.writeHead(200,{"Content-Type":"video/mp4","Content-Length":info.size,"Cache-Control":"no-store"});
+      res.writeHead(200,{"Content-Type":webm?"video/webm":"video/mp4","Content-Length":info.size,"Cache-Control":"no-store"});
       await pipeline(createReadStream(file),res,{signal:ctrl.signal});
     } catch {
-      send(res,ctrl.signal.aborted?408:422,"Import failed. Check that the video is available, 10 minutes or shorter, and offered as a compatible MP4. Use a current yt-dlp release.");
+      send(res,ctrl.signal.aborted?408:422,archive?"Could not fetch this public Archive video. Check that it is downloadable and under 100 MB.":"Import failed. Check that the video is available, 10 minutes or shorter, and offered as a compatible MP4. Use a current yt-dlp release.");
     } finally {
       clearTimeout(timer);
       if(temp) await rm(temp,{recursive:true,force:true}).catch(()=>{});
@@ -126,4 +166,4 @@ if(require.main===module) {
     execFile(cmd,argv,{windowsHide:true},()=>{});
   });
 }
-module.exports={canonical};
+module.exports={canonical,archiveURL};

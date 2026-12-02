@@ -9,16 +9,21 @@
   const cancel = $("cancel"), encode = $("encode"), save = $("save"), status = $("status");
   const localImport = $("local-import"), localTip = $("local-tip");
   const importButton = $("import-video"), urlInput = $("youtube-url");
+  const archiveInput = $("archive-url"), archiveFind = $("archive-find"), archiveLoad = $("archive-load");
+  const archivePicker = $("archive-file-picker"), archiveResults = $("archive-results");
+  const archiveDownload = $("archive-download"), archiveStatus = $("archive-status");
   const progress = $("progress"), progressWrap = $("progress-wrap");
   const visible = $("preview"), empty = $("empty-preview");
   const work = document.createElement("canvas");
   const W = 160, H = 100, MAX_DURATION_MS = 600000, AUDIO_RATE = 8000;
   const AUDIO_LIMIT = 192 * 1024 * 1024;
+  const ARCHIVE_VIDEO_LIMIT = 100000000, ARCHIVE_META_LIMIT = 4 * 1024 * 1024;
   work.width = W;
   work.height = H;
   const screen = visible.getContext("2d"), context = work.getContext("2d", {alpha:false, willReadFrequently:true});
   let source = null, sourceURL = null, downloadURL = null, durationMs = 0;
   let load = null, active = null, firstFrame = null, loadingSample = null, localToken = null;
+  let localYouTube = false, localArchive = false, archiveCandidates = [];
 
   const abortError = () => new DOMException("Operation canceled", "AbortError");
   function checkLive(signal) { if (signal && signal.aborted) throw abortError(); }
@@ -49,7 +54,8 @@
 
   function setBusy(isBusy) {
     cancel.hidden = !isBusy;
-    for (const item of [fileInput, fpsSelect, dither, audioMode, audioInput, sample, importButton, urlInput]) {
+    for (const item of [fileInput, fpsSelect, dither, audioMode, audioInput, sample, importButton, urlInput,
+      archiveInput, archiveFind, archivePicker, archiveLoad]) {
       item.disabled = isBusy;
     }
     sample.disabled = isBusy || !!loadingSample;
@@ -309,10 +315,14 @@
       const response = await fetch("/local/status", {cache:"no-store",redirect:"error"});
       if (!response.ok) return;
       const capabilities = await response.json();
-      if (capabilities.youtube === true && typeof capabilities.token === "string" && capabilities.token) {
+      if (typeof capabilities.token === "string" && capabilities.token) {
         localToken = capabilities.token;
-        localImport.hidden = false;
-        localTip.hidden = true;
+        localYouTube = capabilities.youtube === true;
+        localArchive = capabilities.archive === true;
+        if (localYouTube) {
+          localImport.hidden = false;
+          localTip.hidden = true;
+        }
       }
     } catch (_) { /* A regular local static server has no companion. */ }
   }
@@ -325,7 +335,7 @@
   }
 
   async function importYouTube() {
-    if (!localToken || active || loadingSample) return;
+    if (!localYouTube || !localToken || active || loadingSample) return;
     let chosen;
     try {
       chosen = new URL(urlInput.value.trim());
@@ -372,6 +382,218 @@
     if (event.key === "Enter") {event.preventDefault(); void importYouTube();}
   });
   void probeLocalImport();
+
+  function archiveLink(text) {
+    let url;
+    try { url = new URL(text.trim()); } catch (_) { return null; }
+    if (url.protocol !== "https:" || url.hostname !== "archive.org" ||
+        url.username || url.password || url.port) return null;
+    let pieces;
+    try { pieces = url.pathname.slice(1).replace(/\/$/, "").split("/").map(decodeURIComponent); }
+    catch (_) { return null; }
+    const [kind, id, ...names] = pieces;
+    if (!["details","download"].includes(kind) ||
+        !/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/.test(id || "")) return null;
+    if (kind === "details" && names.length) return null;
+    const name = names.join("/");
+    if (names.length && (!names.every(archiveSegment) || !/\.(?:mp4|webm)$/i.test(name))) return null;
+    return {id, name};
+  }
+
+  function archiveSegment(s) {
+    return typeof s === "string" && s.length > 0 && s.length <= 255 && s !== "." && s !== ".." &&
+      !/[\/\\\u0000-\u001f\u007f]/.test(s);
+  }
+
+  function archiveFileUrl(id, name) {
+    return "https://archive.org/download/" + encodeURIComponent(id) + "/" +
+      name.split("/").map(encodeURIComponent).join("/");
+  }
+
+  function archiveFlag(value) {
+    if (Array.isArray(value)) return value.some(archiveFlag);
+    return value === true || value === 1 ||
+      (typeof value === "string" && /^(?:1|true|yes)$/i.test(value.trim()));
+  }
+
+  function archiveAllowed(meta) {
+    const items = meta && meta.metadata;
+    return items && ![meta.is_dark, meta.private, items.private, items.is_dark,
+      items["access-restricted-item"], items["is-lendable"], items.encrypted
+    ].some(archiveFlag) && !String(items.collection || "").split(",").some(c => /^(?:inlibrary|lendinglibrary)$/i.test(c));
+  }
+
+  function archiveMessage(message, error = false) {
+    archiveStatus.textContent = message;
+    archiveStatus.classList.toggle("error", error);
+  }
+
+  function archiveClear() {
+    archiveCandidates = [];
+    archiveResults.hidden = true;
+    archivePicker.replaceChildren();
+    archiveDownload.removeAttribute("href");
+    archiveMessage("");
+  }
+
+  function archiveChoice() {
+    const picked = archiveCandidates[Number(archivePicker.value)];
+    if (!picked) {
+      archiveDownload.removeAttribute("href");
+      return null;
+    }
+    archiveDownload.href = picked.url + "?download=1";
+    return picked;
+  }
+
+  async function boundedBody(response, largest, signal, onProgress) {
+    const listed = Number(response.headers.get("Content-Length") || 0);
+    if (listed > largest) {
+      if (response.body) await response.body.cancel();
+      throw new Error("That file is over the import size limit.");
+    }
+    if (!response.body) throw new Error("The download response could not be read.");
+    const reader = response.body.getReader();
+    let total = 0;
+    const chunks = [];
+    try {
+      for (;;) {
+        checkLive(signal);
+        const {value, done} = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > largest) throw new Error("That file is over the import size limit.");
+        chunks.push(value);
+        if (onProgress) onProgress(total,listed);
+      }
+      checkLive(signal);
+    } catch (error) {
+      try { await reader.cancel(); } catch (_) { /* Aborted fetch already closed the stream. */ }
+      throw error;
+    } finally {
+      reader.releaseLock();
+    }
+    return new Blob(chunks);
+  }
+
+  async function findArchive() {
+    if (active || loadingSample) return;
+    archiveClear();
+    const requested = archiveLink(archiveInput.value);
+    if (!requested) {
+      archiveMessage("Paste an HTTPS archive.org/details item link or archive.org/download MP4 or WebM link.",true);
+      archiveInput.focus();
+      return;
+    }
+    const controller = new AbortController(), signal = controller.signal;
+    active = controller;
+    setBusy(true);
+    progressWrap.hidden = true;
+    archiveMessage("Looking up public videos…");
+    setStatus("Reading public Archive.org metadata…");
+    try {
+      const response = await fetch("https://archive.org/metadata/" + encodeURIComponent(requested.id),
+        {signal, credentials:"omit", referrerPolicy:"no-referrer"});
+      if (!response.ok) throw new Error("Archive.org couldn’t load that item. Check the link and try again.");
+      const blob = await boundedBody(response, ARCHIVE_META_LIMIT, signal);
+      let record;
+      try {record = JSON.parse(await blob.text());} catch (_) {throw new Error("Archive.org did not return an item record.");}
+      checkLive(signal);
+      if (!record || !record.metadata || !Array.isArray(record.files) ||
+          (record.metadata.identifier && record.metadata.identifier !== requested.id))
+        throw new Error("No matching public item was found.");
+      if (!archiveAllowed(record)) throw new Error("That item is restricted. Only public, non-lending videos can be imported.");
+      const publicVideo = f => f && typeof f.name === "string" && f.name.length <= 512 &&
+          f.name.split("/").every(archiveSegment) && /\.(?:mp4|webm)$/i.test(f.name) &&
+          ![f.private,f.protected,f.encrypted].some(archiveFlag) &&
+          !/encrypted|lent|lending|restricted|private/i.test(String(f.format || "")) &&
+          Number.isSafeInteger(Number(f.size)) && Number(f.size)>0 && Number(f.size)<=ARCHIVE_VIDEO_LIMIT &&
+          (!requested.name || f.name === requested.name);
+      archiveCandidates = record.files.filter(publicVideo).map(f => ({
+        name:f.name, size:Number(f.size), url:archiveFileUrl(requested.id,f.name),
+        preferred:/h\.264|mpeg4/i.test(String(f.format || "")) && /\.mp4$/i.test(f.name)
+      })).sort((a,b) => Number(b.preferred)-Number(a.preferred) || a.size-b.size).slice(0,50);
+      if (!archiveCandidates.length) throw new Error("No matching public MP4 or WebM under 100 MB was found.");
+      archiveCandidates.forEach((f,i) => {
+        const option = document.createElement("option");
+        option.value = String(i);
+        option.textContent = f.name + " · " + byteSize(f.size);
+        archivePicker.append(option);
+      });
+      archivePicker.selectedIndex = 0;
+      archiveResults.hidden = false;
+      archiveChoice();
+      archiveMessage(archiveCandidates.length === 1 ? "One eligible video found." :
+        String(archiveCandidates.length) + " eligible videos shown. Select the file you want.");
+      setStatus("Select an Archive.org video, then import it.");
+    } catch (error) {
+      const message = signal.aborted ? "Archive.org lookup canceled." :
+        error instanceof TypeError ? "Archive.org metadata couldn’t be reached. Open the item on Archive.org and download its video first." :
+        error.message || "No public video could be found.";
+      archiveMessage(message, !signal.aborted);
+      setStatus(message, !signal.aborted);
+    } finally {
+      if (active === controller) {active = null; setBusy(false);}
+    }
+  }
+
+  async function loadArchive() {
+    const chosen = archiveChoice();
+    if (!chosen || active || loadingSample) return;
+    const controller = new AbortController(), signal = controller.signal;
+    active = controller;
+    setBusy(true);
+    setProgress(0);
+    archiveMessage("Downloading the selected video…");
+    setStatus("Downloading the selected Archive.org video…");
+    try {
+      const importingLocally = localArchive && localToken;
+      const response = importingLocally ? await fetch("/local/archive", {
+        method:"POST", signal, headers:{"Content-Type":"application/json","X-Reel16-Token":localToken},
+        body:JSON.stringify({url:chosen.url}), redirect:"error"
+      }) : await fetch(chosen.url,{signal, credentials:"omit", referrerPolicy:"no-referrer"});
+      if (!response.ok) {
+        const msg = importingLocally ? (await response.text()).trim().slice(0,280) : "";
+        throw new Error(msg || "Archive.org did not return that file.");
+      }
+      if (!importingLocally) {
+        const final = new URL(response.url || chosen.url);
+        if (final.protocol !== "https:" ||
+            (final.hostname !== "archive.org" && !final.hostname.endsWith(".archive.org")))
+          throw new Error("Archive.org redirected to a different service.");
+      }
+      const reportedType = (response.headers.get("Content-Type") || "").toLowerCase();
+      if (reportedType.startsWith("text/") || reportedType.includes("json") || reportedType.includes("html"))
+        throw new Error("Archive.org did not return a video file.");
+      const blob = await boundedBody(response, ARCHIVE_VIDEO_LIMIT, signal,
+        (n,total) => setProgress(Math.min(99, n*100/(total||chosen.size))));
+      if (!blob.size) throw new Error("The downloaded video is empty.");
+      checkLive(signal);
+      const name = chosen.name.split("/").pop();
+      const mime = /\.webm$/i.test(name) ? "video/webm" : "video/mp4";
+      active = null;
+      setBusy(false);
+      archiveMessage("Video imported. Choose your settings and encode.");
+      await loadVideo(new File([blob], name, {type:mime}));
+    } catch (error) {
+      progressWrap.hidden = true;
+      const message = signal.aborted ? "Archive.org download canceled." :
+        error instanceof TypeError ? "This Archive.org file cannot be fetched from this page. Use Download instead, then choose the saved video." :
+        (error.message || "Direct import failed.") + " Use Download instead, then choose the saved video if available.";
+      archiveMessage(message,!signal.aborted);
+      setStatus(message,!signal.aborted);
+    } finally {
+      if (active === controller) {active = null; setBusy(false);}
+    }
+  }
+
+  archiveInput.addEventListener("input", archiveClear);
+  archiveInput.addEventListener("keydown", event => {
+    if (event.key === "Enter") {event.preventDefault(); void findArchive();}
+  });
+  archiveFind.addEventListener("click",findArchive);
+  archivePicker.addEventListener("change",archiveChoice);
+  archiveLoad.addEventListener("click",loadArchive);
 
   sample.hidden = location.protocol !== "http:" && location.protocol !== "https:";
   sample.addEventListener("click", async () => {

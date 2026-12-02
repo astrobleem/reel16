@@ -187,3 +187,17 @@ footer { margin:15px 0 24px; font:11px var(--mono); color:var(--quiet); line-hei
 }
 .url-controls button:hover:not(:disabled) { background:#435837; }
 .url-controls button:disabled,.url-controls input:disabled { opacity:.6; cursor:default; }
+.archive-panel { margin-top:12px; border-top:1px solid var(--stroke); padding-top:8px; }
+.archive-panel summary { color:#d6dfb5; font-size:12px; font-weight:650; cursor:pointer; }
+.archive-body { margin-top:9px; }
+.archive-results { margin-top:11px; }
+.archive-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-top:8px; font-size:12px; }
+.archive-actions a { color:#d2df9d; text-decoration-thickness:1px; text-underline-offset:2px; }
+.archive-button {
+  border:1px solid #6a8052; border-radius:5px; background:#324229;
+  color:#e4efc4; cursor:pointer; padding:6px 9px; font:600 12px var(--system);
+}
+.archive-button:hover:not(:disabled) { background:#435837; }
+.archive-button:disabled { opacity:.6; cursor:default; }
+.archive-status:empty { display:none; }
+.archive-status.error { color:#f4b4a3; }

@@ -6,6 +6,13 @@ No server, installation or network connection is needed for file conversion.
 Choose a compatible video (MP4 H.264/AAC or WebM is a good start), encode
 and save the .R16. The browser may not accept older AVI codecs.
 
+For Internet Archive:
+Open Import from Archive.org and paste a public Details or MP4/WebM link.
+If the Archive CDN blocks direct browser import, choose Download instead
+and open the saved file in Reel16. For direct import, start the local
+companion (requires Node.js but not yt-dlp for Archive.org).
+Only publicly downloadable video files up to 100 MB are supported.
+
 For YouTube link import on Windows:
 1. Use Node.js 22 or newer. You may put the official standalone node.exe
    in this folder instead of installing it. https://nodejs.org/en/download

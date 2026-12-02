@@ -11,6 +11,11 @@ or Edge. Pick a compatible MP4 or WebM, choose a frame rate and dither,
 and save the `.R16`. Ordered dither at 4 fps is a good first try on a
 386; 2 fps reads less disk. A video with no sound uses digital silence.
 
+For Internet Archive, paste a public item or MP4/WebM link in the
+Archive.org picker. If the Archive CDN blocks browser import, use
+Download instead, then open the saved file. The local companion supports
+direct Archive imports without yt-dlp.
+
 The optional [Windows companion](encoder/README.txt) uses Node.js and
 `yt-dlp` to import supported YouTube URLs on your own PC. It needs a
 video you have permission to download and does not use sign-in or cookies.

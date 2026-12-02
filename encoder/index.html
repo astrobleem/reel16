@@ -52,6 +52,27 @@
           <p id="import-note" class="field-note">Use videos you have permission to download.</p>
         </div>
         <p id="local-tip" class="field-note local-tip">For YouTube URLs, use the optional Windows local companion.</p>
+        <details class="archive-panel" id="archive-panel">
+          <summary>Import from Archive.org</summary>
+          <div class="archive-body">
+            <label for="archive-url">Public item or video link</label>
+            <div class="url-controls">
+              <input id="archive-url" type="url" inputmode="url" placeholder="https://archive.org/details/…" autocomplete="off" spellcheck="false" aria-describedby="archive-note">
+              <button id="archive-find" type="button">Find video</button>
+            </div>
+            <p class="field-note" id="archive-note">Public MP4 or WebM files up to 100 MB. Only import media you have permission to use.</p>
+            <div class="archive-results" id="archive-results" hidden>
+              <label for="archive-file-picker">Available videos
+                <select id="archive-file-picker"></select>
+              </label>
+              <div class="archive-actions">
+                <button id="archive-load" class="archive-button" type="button">Import selected</button>
+                <a id="archive-download" target="_blank" rel="noopener noreferrer">Download instead</a>
+              </div>
+            </div>
+            <p class="field-note archive-status" id="archive-status" aria-live="polite"></p>
+          </div>
+        </details>
 
         <div class="section-title second"><span class="ordinal">02</span><h2>Set the playback options</h2></div>
         <div class="selector-grid">
