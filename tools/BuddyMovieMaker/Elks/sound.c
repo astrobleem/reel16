@@ -1,5 +1,5 @@
 /* ELKS /dev/dsp playback. The worker can block on DMA without blocking
- * Nano-X. Fork before GrOpen, so the child never inherits its connection. */
+ * Nano-X. The child drops its copy of any already-open Nano-X connection. */
 #include "backend.h"
 #include "sound.h"
 #include <errno.h>
@@ -113,6 +113,8 @@ const char *sound_open(const char *path,unsigned long duration,int movie_fd,unsi
     worker=fork();
     if(worker<0)goto cleanup;
     if(!worker){
+        int nx=screen_connection();
+        if(nx>=0)close(nx);
         close(start[1]);close(notice[0]);close(movie_fd);
         feed(pcm,dsp,start[0],notice[1],(unsigned)value,length);
     }

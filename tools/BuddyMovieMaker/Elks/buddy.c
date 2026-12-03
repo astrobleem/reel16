@@ -134,6 +134,7 @@ int main(int argc,char **argv)
     const char *sound=0,*sound_error;
     U32 startup,sound_offset=0;
     int sound_result,mute=0;
+    char picked[128];
 #endif
     for(;arg<argc&&argv[arg][0]=='-';arg++){
         if(!strcmp(argv[arg],"-h"))hold=1;
@@ -145,18 +146,30 @@ int main(int argc,char **argv)
         else if(!strcmp(argv[arg],"-s")&&arg+1<argc)shot=argv[++arg];
         else break;
     }
-    if(arg+1!=argc||argv[arg][0]=='-'
 #ifdef BUDDY_NANOX
-       ||(mute&&sound)
+    if((arg<argc && (arg+1!=argc || argv[arg][0]=='-')) || (mute&&sound)
+#else
+    if(arg+1!=argc||argv[arg][0]=='-'
 #endif
     ){
 #ifdef BUDDY_NANOX
-        fprintf(stderr,"usage: %s [-p] [-h] [-s snapshot] [-m | -a sound.pcm] movie\n",argv[0]);
+        fprintf(stderr,"usage: %s [-p] [-h] [-s snapshot] [-m | -a sound.pcm] [movie]\n",argv[0]);
 #else
         fprintf(stderr,"usage: %s [-p] [-h] [-s snapshot] movie\n",argv[0]);
 #endif
         fprintf(stderr,"-p caches at most 60K; startup time is reported separately.\n");return 1;
     }
+#ifdef BUDDY_NANOX
+    if(arg==argc){
+        int selected=choose_movie(picked,sizeof(picked));
+        if(selected<=0){
+            if(selected<0)fprintf(stderr,"%s\n",screen_error);
+            screen_close();
+            return selected<0;
+        }
+        path=picked;
+    }else
+#endif
     path=argv[arg];
     if(!open_movie(path))goto done;
 #ifdef BUDDY_NANOX

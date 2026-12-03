@@ -131,6 +131,14 @@ driver and `/dev/dsp`. If you don't have that, run
 `./reel16 -m MOVIE.R16` for silent playback. The movie plays from a
 local file; direct network playback is not part of this version.
 
+With a build that includes picker support, run `./reel16` without a
+filename (or `./reel16 -m` for silent playback). Click **Open...** or press
+**Ctrl+O** to pick a local movie. Install the optional Nano-X helper
+`nxselect` in `/bin` or `/usr/bin`. Use the version that supports
+`--ext r16` and draws no client-side border; older builds can hide the
+dialog under NanoWM. Closing its dialog returns to Reel16;
+passing a filename still works without the helper.
+
 ## Build the player
 
 Use the ELKS IA16 compiler on your PATH and a matching ELKS build of

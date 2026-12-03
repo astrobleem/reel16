@@ -16,6 +16,10 @@ extern struct screen_info screen_info;
 extern const char *screen_error;
 unsigned long clock_ms(void);
 int screen_open(void);
+#ifdef BUDDY_NANOX
+int screen_connection(void);
+int choose_movie(char *path,unsigned cap);
+#endif
 void screen_close(void);
 int stop_requested(void);
 void fill_cells(unsigned cell,unsigned count,unsigned char value);
