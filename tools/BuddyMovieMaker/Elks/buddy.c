@@ -99,10 +99,12 @@ static int preload_movie(void)
     }
     cache_bytes=bytes;cached=1;preload_ms=clock_ms()-t;return 1;
 }
-static int draw_frame(U32 frame,int opening)
+/* Decode and disk I/O are intentionally separate for the first-frame
+ * diagnostic. Normal playback still reads the same validated packets. */
+static int read_frame(U32 frame)
 {
     unsigned n=(unsigned)(offsets[frame+1]-offsets[frame]);
-    unsigned len,off,chunk;
+    unsigned off,chunk;
     U32 t=clock_ms(),spent;
     if(cached){
         for(off=0;off<n;off+=chunk){
@@ -118,14 +120,68 @@ static int draw_frame(U32 frame,int opening)
         video_bytes+=n;
     }
     spent=clock_ms()-t;read_ms+=spent;if(!cached&&spent>max_read)max_read=spent;
-    if(!opening&&clock_ms()-start>=duration)return 1;
-    t=clock_ms();len=word(packet);
+    return 1;
+}
+static int check_frame(U32 frame)
+{
+    unsigned n=(unsigned)(offsets[frame+1]-offsets[frame]),len=word(packet);
+    U32 t=clock_ms();
     if(!len||len>n-2||!validate_packet(packet+2,len)){error="invalid run packet";return 0;}
-    check_ms+=clock_ms()-t;t=clock_ms();
+    check_ms+=clock_ms()-t;return 1;
+}
+static int draw_frame(U32 frame,int opening)
+{
+    U32 t;
+    if(!read_frame(frame))return 0;
+    if(!opening&&clock_ms()-start>=duration)return 1;
+    if(!check_frame(frame))return 0;
+    t=clock_ms();
     if(!render_packet(packet+2))return 0;
     draw_ms+=clock_ms()-t;
     last=frame;rendered++;return 1;
 }
+#ifdef BUDDY_NANOX
+/* These three startup probes never open the DSP or write to the movie.
+ * R runs without Nano-X; G runs without any movie. F renders the real
+ * validated packet, but closes the file before connecting to Nano-X. */
+static int startup_probe(char mode,const char *path)
+{
+    static U8 bars[16*3];
+    const U8 *cmd=bars;
+    unsigned i;
+    int ok=0,opened=0;
+    U32 until;
+    if(mode!='G'){
+        puts("Reading movie index and first frame...");fflush(stdout);
+        if(!open_movie(path)||!read_frame(0)||!check_frame(0))goto out;
+        close(file);file=-1;cmd=packet+2;
+        printf("READ PASS: %lu frame bytes, movie closed.\n",video_bytes);
+        fflush(stdout);
+        if(mode=='R'){ok=1;goto out;}
+    }else{
+        for(i=0;i<16;i++){
+            /* 500 packed pixel pairs per color, 8000 pairs in total. */
+            bars[i*3]=0xf4;bars[i*3+1]=0x81;bars[i*3+2]=(U8)(i*17);
+        }
+    }
+    puts("Opening Nano-X window...");fflush(stdout);
+    if(!screen_open()){error=screen_error;goto out;}
+    opened=1;
+    puts("Submitting first frame...");fflush(stdout);
+    if(!render_packet(cmd)||!screen_probe_ack()){error="first draw not acknowledged";goto out;}
+    puts("DRAW PASS: Nano-X replied after the bitmap requests.");fflush(stdout);
+    /* Keep the result visible briefly, including after exposures. */
+    until=clock_ms()+5000UL;
+    while((long)(clock_ms()-until)<0&&!stop_requested())usleep(20000UL);
+    ok=1;
+out:
+    if(opened)screen_close();
+    if(file>=0){close(file);file=-1;}
+    free(offsets);free(packet);
+    if(!ok)fprintf(stderr,"PROBE FAIL: %s\n",error);
+    return !ok;
+}
+#endif
 int main(int argc,char **argv)
 {
     const char *path,*shot=0;U32 now,target;
@@ -134,6 +190,9 @@ int main(int argc,char **argv)
     const char *sound=0,*sound_error;
     U32 startup,sound_offset=0;
     int sound_result,mute=0;
+    if(argc==2&&!strcmp(argv[1],"-G"))return startup_probe('G',0);
+    if(argc==3&&(!strcmp(argv[1],"-R")||!strcmp(argv[1],"-F")))
+        return startup_probe(argv[1][1],argv[2]);
 #endif
     for(;arg<argc&&argv[arg][0]=='-';arg++){
         if(!strcmp(argv[arg],"-h"))hold=1;

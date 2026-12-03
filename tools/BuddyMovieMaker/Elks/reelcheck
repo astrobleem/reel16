@@ -1,0 +1,22 @@
+#!/bin/sh
+# CompuADD first-frame isolation. No sound; the movie is opened read-only.
+case "$1" in
+  read) /root/reel16 -R /root/movie.r16; exit $? ;;
+  bars|frame) ;;
+  *) echo 'Usage: sh /root/reelcheck read | bars | frame'; exit 1 ;;
+esac
+MODE=VGA
+MOUSE_PORT=/dev/ttyS0
+MOUSE_TYPE=ms
+export MODE MOUSE_PORT MOUSE_TYPE
+nxstart &
+sleep 2
+case "$1" in
+  bars) /root/reel16 -G >/tmp/reel.log 2>&1 ;;
+  frame) /root/reel16 -F /root/movie.r16 >/tmp/reel.log 2>&1 ;;
+esac
+ret=$?
+wait
+cat /tmp/reel.log
+echo Probe returned "$ret"
+exit "$ret"

@@ -36,3 +36,14 @@ $(OUT)/reel16: buddy.c backend-nx.c backend.h sound.c sound.h cache.c walk.h run
 	    -maout-heap=0x6000 -maout-stack=0x1000 \
 	    buddy.c backend-nx.c sound.c cache.c runs.S $(MW)/lib/libnano-X.a -o $@
 .PHONY: nx
+
+# Host-only: exercise the actual NX renderer and compare its output against
+# the packed source. MOVIE may point at an existing R161/WZR1 demo.
+HOSTCC ?= cc
+check-nx-damage: $(OUT)/test-nx-damage
+	$< $(MOVIE)
+$(OUT)/test-nx-damage: test_nx_damage.c backend-nx.c walk.h backend.h
+	mkdir -p $(OUT)
+	$(HOSTCC) -O2 -ffunction-sections -fdata-sections -Wno-attributes \
+	    -I$(MW)/include test_nx_damage.c -Wl,--gc-sections -o $@
+.PHONY: check-nx-damage
