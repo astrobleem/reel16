@@ -25,10 +25,14 @@ $(OUT)/demo/MOVIE.R16: $(OUT)/demo/MOVIE.WZD $(OUT)/demo/MOVIE.PCM
 .PHONY: all demo pcmdemo reel16demo
 
 # Opt-in local-console VGA on real-mode ELKS; not a Nano-X window.
+VGA_CRTC_REPEAT ?= 0
+ifeq ($(VGA_CRTC_REPEAT),1)
+VGA_CRTC_CFLAGS = -DREEL16_VGA_REPEAT=1
+endif
 direct-vga: $(OUT)/reelfast
 $(OUT)/reelfast: buddy.c backend.c backend.h sound.c sound.h reelhttp.c reelhttp.h cache.c walk.h runs.S vgarows.S
 	mkdir -p $(OUT)
-	$(CC) $(filter-out -mregparmcall,$(CFLAGS)) -DELKS=1 -DREEL16_DIRECT_VGA=1 \
+	$(CC) $(filter-out -mregparmcall,$(CFLAGS)) -DELKS=1 -DREEL16_DIRECT_VGA=1 $(VGA_CRTC_CFLAGS) \
 	    -maout-heap=0x6000 -maout-stack=0x1000 \
 	    buddy.c backend.c sound.c reelhttp.c cache.c runs.S vgarows.S -o $@
 .PHONY: direct-vga

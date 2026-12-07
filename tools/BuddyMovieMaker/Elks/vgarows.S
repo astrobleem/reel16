@@ -116,3 +116,115 @@ vga_compare_rows:
     popw %si
     popw %bp
     ret
+
+#ifdef REEL16_VGA_REPEAT
+.globl vga_rows_once
+vga_rows_once:
+    pushw %bp
+    movw %sp,%bp
+    pushw %si
+    pushw %di
+    pushw %bx
+    pushw %es
+    movw 4(%bp),%si
+    movw 8(%bp),%di
+    movw 6(%bp),%bp
+    movw $0xa000,%ax
+    movw %ax,%es
+    leaw 320(%di),%cx
+    cld
+1:
+    lodsb
+    xorb %ah,%ah
+    shlw %ax
+    shlw %ax
+    movw %ax,%bx
+    addw %bp,%bx
+    movw (%bx),%dx
+    movw 2(%bx),%ax
+    movw %dx,%es:(%di)
+    movw %ax,%es:2(%di)
+    addw $4,%di
+    cmpw %di,%cx
+    jne 1b
+    popw %es
+    popw %bx
+    popw %di
+    popw %si
+    popw %bp
+    ret
+
+.globl vga_compare_rows_once
+vga_compare_rows_once:
+    pushw %bp
+    movw %sp,%bp
+    pushw %si
+    pushw %di
+    pushw %bx
+    pushw %es
+    /* Find an unchanged row (or prefix) in conventional RAM. Native
+     * words test two packed bytes; the final compared word is rechecked. */
+    movw 4(%bp),%si
+    movw 10(%bp),%di
+    pushw %ds
+    popw %es
+    movw $40,%cx
+    cld
+    repe cmpsw
+    je 4f
+    subw $2,%si
+    leaw -2(%di),%bx
+    subw 4(%bp),%si
+    movw %si,%di
+    shlw $2,%di
+    addw 8(%bp),%di
+    addw 4(%bp),%si
+    movw 8(%bp),%cx
+    addw $320,%cx
+    movw 6(%bp),%bp
+    movw $0xa000,%ax
+    movw %ax,%es
+    /* The unchanged prefix ended at a word boundary. Test each next
+     * two packed bytes together; mixed pairs use the exact byte writes. */
+2:
+    movw (%si),%ax
+    cmpw (%bx),%ax
+    je 3f
+    .macro dirty_cell_once
+    lodsb
+    cmpb (%bx),%al
+    je .Lskip\@
+    pushw %bx
+    xorb %ah,%ah
+    shlw %ax
+    shlw %ax
+    movw %ax,%bx
+    addw %bp,%bx
+    movw (%bx),%dx
+    movw 2(%bx),%ax
+    movw %dx,%es:(%di)
+    movw %ax,%es:2(%di)
+    popw %bx
+.Lskip\@:
+    incw %bx
+    addw $4,%di
+    .endm
+    dirty_cell_once
+    dirty_cell_once
+    jmp 5f
+3:
+    addw $2,%si
+    addw $2,%bx
+    addw $8,%di
+5:
+    cmpw %di,%cx
+    jne 2b
+4:
+    popw %es
+    popw %bx
+    popw %di
+    popw %si
+    popw %bp
+    ret
+
+#endif

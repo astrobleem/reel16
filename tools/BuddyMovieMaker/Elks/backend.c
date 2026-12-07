@@ -29,6 +29,9 @@ static const unsigned char *previous;
 static unsigned long expanded_pair[256];
 static unsigned text_offset, text_cursor[2];
 static unsigned char text_saved, text_page_num;
+#ifdef REEL16_VGA_REPEAT
+static int repeat_rows;
+#endif
 #endif
 static unsigned long input_at=~0UL;
 static volatile int stopped;
@@ -215,6 +218,16 @@ int screen_open(void)
         screen_info.installed_mode=0x13;
         screen_info.installed_rows=crt(6);
         screen_info.installed_scanline=crt(9);
+#ifdef REEL16_VGA_REPEAT
+        /* Standard BIOS mode 13h already repeats each 320-byte row twice.
+         * Retain frame timing and double just the scan-line repetition. */
+        if(screen_info.installed_scanline==0x41u){
+            reg(9,0x43u);
+            repeat_rows=crt(9)==0x43u;
+            if(!repeat_rows)reg(9,0x41u);
+            screen_info.installed_scanline=crt(9);
+        }
+#endif
         screen_error="";return 1;
     }
     bios(3,0);
@@ -301,12 +314,19 @@ extern void vga_rows(const unsigned char *src, const unsigned long *lut,
                      unsigned vram_offset);
 extern void vga_compare_rows(const unsigned char *src, const unsigned long *lut,
                              unsigned vram_offset, const unsigned char *shadow);
+#ifdef REEL16_VGA_REPEAT
+extern void vga_rows_once(const unsigned char *,const unsigned long *,unsigned);
+extern void vga_compare_rows_once(const unsigned char *,const unsigned long *,unsigned,const unsigned char *);
+#endif
 int screen_probe_ack(void){return screen_info.installed_mode==0x13;}
 #endif
 int render_packet(const unsigned char *commands)
 {
 #ifdef REEL16_DIRECT_VGA
-    unsigned y,off=0, same=0;
+    unsigned y,off=0, same=0, step=640;
+#ifdef REEL16_VGA_REPEAT
+    if(repeat_rows)step=320;
+#endif
     const unsigned char *src=movie_pixels,*shadow=0;
     if(!walk_packet(commands))return 0;
     /* Sample across both axes. This only selects the algorithm, never
@@ -316,11 +336,21 @@ int render_packet(const unsigned char *commands)
             same+=src[y]==previous[y];
         if(same>=51)shadow=previous;
     }
-    for(y=0;y<100;y++,off+=640){
+    for(y=0;y<100;y++,off+=step){
         if(shadow){
-            vga_compare_rows(src,expanded_pair,off,shadow);
+#ifdef REEL16_VGA_REPEAT
+            if(repeat_rows)vga_compare_rows_once(src,expanded_pair,off,shadow);
+            else
+#endif
+                vga_compare_rows(src,expanded_pair,off,shadow);
             shadow+=80;
-        }else vga_rows(src,expanded_pair,off);
+        }else {
+#ifdef REEL16_VGA_REPEAT
+            if(repeat_rows)vga_rows_once(src,expanded_pair,off);
+            else
+#endif
+                vga_rows(src,expanded_pair,off);
+        }
         src+=80;
         if((y&15)==15 && !frame_pump())return 0;
     }
@@ -353,7 +383,13 @@ int snapshot(const char *path)
     if(fd<0)return 0;
     while(off<(vga?64000U:16000U)){
         n=(vga?64000U:16000U)-off;if(n>sizeof(buf))n=sizeof(buf);
-        for(i=0;i<n;i++)buf[i]=video[off+i+(vga?0:BUDDY_CGA_START)];
+        for(i=0;i<n;i++){
+            unsigned at=off+i;
+#ifdef REEL16_VGA_REPEAT
+            if(vga&&repeat_rows)at=(at/640)*320+at%320;
+#endif
+            buf[i]=video[at+(vga?0:BUDDY_CGA_START)];
+        }
         got=write(fd,buf,n);
         if(got!=(int)n){close(fd);return 0;}
         off+=n;
