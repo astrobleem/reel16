@@ -307,10 +307,23 @@ static void vga_cells(unsigned cell,unsigned count,unsigned char value,const uns
 int render_cga_packet(const unsigned char *commands);
 int frame_pump(void);
 #ifdef REEL16_DIRECT_VGA
-static void buffered_cells(unsigned cell,unsigned count,unsigned char value,const unsigned char *source)
+/* The command walker has already bounded both pointers and the service
+ * budget. Use near strings directly instead of a libc call for each run;
+ * the packed frame stays in DS and the caller's ES is restored. */
+static inline __attribute__((always_inline)) void
+buffered_cells(unsigned cell,unsigned count,unsigned char value,const unsigned char *source)
 {
-    if(source)memcpy(movie_pixels+cell,source,count);
-    else memset(movie_pixels+cell,value,count);
+    unsigned char *dest=movie_pixels+cell;
+    if(source){
+        __asm__ volatile("push %%es; push %%ds; pop %%es; cld; shr $1,%%cx; "
+                         "rep movsw; adc %%cx,%%cx; rep movsb; pop %%es"
+            : "+S"(source), "+D"(dest), "+c"(count) : : "cc", "memory");
+    }else{
+        unsigned v=value;
+        __asm__ volatile("push %%es; push %%ds; pop %%es; cld; mov %%al,%%ah; "
+                         "shr $1,%%cx; rep stosw; adc %%cx,%%cx; rep stosb; pop %%es"
+            : "+a"(v), "+D"(dest), "+c"(count) : : "cc", "memory");
+    }
 }
 #define write_cells buffered_cells
 #else
