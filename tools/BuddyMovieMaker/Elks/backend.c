@@ -23,7 +23,9 @@ static int clock_checked;
 static int vga;
 static unsigned pairs[16];
 #ifdef REEL16_DIRECT_VGA
-static unsigned char movie_pixels[8000], text_page[4000];
+static unsigned char packed_frame[8000], text_page[4000];
+static unsigned char *extra_frame, *movie_pixels=packed_frame;
+static const unsigned char *previous;
 static unsigned long expanded_pair[256];
 static unsigned text_offset, text_cursor[2];
 static unsigned char text_saved, text_page_num;
@@ -205,6 +207,10 @@ int screen_open(void)
 #ifdef REEL16_DIRECT_VGA
         for(i=0;i<256;i++)
             expanded_pair[i]=pairs[i>>4]|((unsigned long)pairs[i&15]<<16);
+        /* Use the original full redraw if a second packed frame will not fit. */
+        extra_frame=malloc(sizeof(packed_frame));
+        movie_pixels=packed_frame;
+        previous=0;
 #endif
         screen_info.installed_mode=0x13;
         screen_info.installed_rows=crt(6);
@@ -233,6 +239,9 @@ void screen_close(void)
     if(console<0)return;
     if(raw){if(ioctl(console,DCREL_KRAW,(void *)0)<0)screen_info.release_error=1;raw=0;}
     drain();
+#ifdef REEL16_DIRECT_VGA
+    free(extra_frame);extra_frame=0;movie_pixels=packed_frame;previous=0;
+#endif
     if(changed){
         bios(screen_info.old_mode,0);changed=0;
         screen_info.restored_mode=bios(0x0f00,0)&0x7f;
@@ -290,18 +299,34 @@ static void buffered_cells(unsigned cell,unsigned count,unsigned char value,cons
 #ifdef REEL16_DIRECT_VGA
 extern void vga_rows(const unsigned char *src, const unsigned long *lut,
                      unsigned vram_offset);
+extern void vga_compare_rows(const unsigned char *src, const unsigned long *lut,
+                             unsigned vram_offset, const unsigned char *shadow);
 int screen_probe_ack(void){return screen_info.installed_mode==0x13;}
 #endif
 int render_packet(const unsigned char *commands)
 {
 #ifdef REEL16_DIRECT_VGA
-    unsigned y,off=0;
-    const unsigned char *src=movie_pixels;
+    unsigned y,off=0, same=0;
+    const unsigned char *src=movie_pixels,*shadow=0;
     if(!walk_packet(commands))return 0;
+    /* Sample across both axes. This only selects the algorithm, never
+     * guesses which pixels changed. Avoid compare overhead on scene cuts. */
+    if(previous){
+        for(y=0;y<sizeof(packed_frame);y+=79)
+            same+=src[y]==previous[y];
+        if(same>=51)shadow=previous;
+    }
     for(y=0;y<100;y++,off+=640){
-        vga_rows(src,expanded_pair,off);
+        if(shadow){
+            vga_compare_rows(src,expanded_pair,off,shadow);
+            shadow+=80;
+        }else vga_rows(src,expanded_pair,off);
         src+=80;
         if((y&15)==15 && !frame_pump())return 0;
+    }
+    if(extra_frame){
+        previous=movie_pixels;
+        movie_pixels=movie_pixels==packed_frame?extra_frame:packed_frame;
     }
     return 1;
 #else
