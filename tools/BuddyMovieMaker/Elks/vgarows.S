@@ -50,14 +50,28 @@ vga_compare_rows:
     pushw %di
     pushw %bx
     pushw %es
+    /* Find an unchanged row (or prefix) in conventional RAM. Native
+     * words test two packed bytes; the final compared word is rechecked. */
     movw 4(%bp),%si
-    movw 8(%bp),%di
-    movw 10(%bp),%bx
+    movw 10(%bp),%di
+    pushw %ds
+    popw %es
+    movw $40,%cx
+    cld
+    repe cmpsw
+    je 4f
+    subw $2,%si
+    leaw -2(%di),%bx
+    subw 4(%bp),%si
+    movw %si,%di
+    shlw $2,%di
+    addw 8(%bp),%di
+    addw 4(%bp),%si
+    movw 8(%bp),%cx
+    addw $320,%cx
     movw 6(%bp),%bp
     movw $0xa000,%ax
     movw %ax,%es
-    leaw 320(%di),%cx
-    cld
 2:
     lodsb
     cmpb (%bx),%al
@@ -80,6 +94,7 @@ vga_compare_rows:
     addw $4,%di
     cmpw %di,%cx
     jne 2b
+4:
     popw %es
     popw %bx
     popw %di
