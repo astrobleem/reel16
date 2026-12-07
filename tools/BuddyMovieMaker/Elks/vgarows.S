@@ -254,6 +254,9 @@ vga_wide_cpu:
     pushw %dx
     popf
     ret
+/* The 386 path can index the LUT with a scaled register instead of
+ * shifting each byte by hand. Use DS explicitly since EBP defaults to
+ * SS; keep BX available for the shadow pointer in the compare loop. */
 .globl vga_rows_wide
 vga_rows_wide:
     pushw %bp
@@ -264,18 +267,15 @@ vga_rows_wide:
     pushw %es
     movw 4(%bp),%si
     movw 8(%bp),%di
-    movw 6(%bp),%bp
+    movzwl 6(%bp),%ebp
     movw $0xa000,%ax
     movw %ax,%es
     leaw 320(%di),%cx
     cld
 1:
     lodsb
-    xorb %ah,%ah
-    shlw $2,%ax
-    movw %ax,%bx
-    addw %bp,%bx
-    movl (%bx),%eax
+    movzbl %al,%edx
+    movl %ds:(%ebp,%edx,4),%eax
     movl %eax,%es:(%di)
     addw $4,%di
     cmpw %di,%cx
@@ -314,7 +314,7 @@ vga_compare_rows_wide:
     addw 4(%bp),%si
     movw 8(%bp),%cx
     addw $320,%cx
-    movw 6(%bp),%bp
+    movzwl 6(%bp),%ebp
     movw $0xa000,%ax
     movw %ax,%es
     /* The unchanged prefix ended at a word boundary. Test each next
@@ -327,14 +327,9 @@ vga_compare_rows_wide:
     lodsb
     cmpb (%bx),%al
     je .Lskip\@
-    pushw %bx
-    xorb %ah,%ah
-    shlw $2,%ax
-    movw %ax,%bx
-    addw %bp,%bx
-    movl (%bx),%eax
+    movzbl %al,%edx
+    movl %ds:(%ebp,%edx,4),%eax
     movl %eax,%es:(%di)
-    popw %bx
 .Lskip\@:
     incw %bx
     addw $4,%di
