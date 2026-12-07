@@ -72,10 +72,16 @@ vga_compare_rows:
     movw 6(%bp),%bp
     movw $0xa000,%ax
     movw %ax,%es
+    /* The unchanged prefix ended at a word boundary. Test each next
+     * two packed bytes together; mixed pairs use the exact byte writes. */
 2:
+    movw (%si),%ax
+    cmpw (%bx),%ax
+    je 3f
+    .macro dirty_cell
     lodsb
     cmpb (%bx),%al
-    je 3f
+    je .Lskip\@
     pushw %bx
     xorb %ah,%ah
     shlw %ax
@@ -89,9 +95,18 @@ vga_compare_rows:
     movw %dx,%es:320(%di)
     movw %ax,%es:322(%di)
     popw %bx
-3:
+.Lskip\@:
     incw %bx
     addw $4,%di
+    .endm
+    dirty_cell
+    dirty_cell
+    jmp 5f
+3:
+    addw $2,%si
+    addw $2,%bx
+    addw $8,%di
+5:
     cmpw %di,%cx
     jne 2b
 4:
