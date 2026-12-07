@@ -23,7 +23,7 @@ static unsigned fps,max_packet;
 static int cached;
 static U32 preload_ms,startup_ms,cache_bytes,cache_copy_bytes,owned_start;
 static int file=-1;
-static U32 pcm_offset;
+static U32 pcm_offset, last_display, max_display_gap, opened_ms;
 static U32 start,elapsed,read_ms,check_ms,draw_ms,max_read,max_poll,poll_at,video_bytes;
 static const char *error="",*reason="Complete";
 static inline unsigned word(const U8 *p) {return p[0]|((unsigned)p[1]<<8);}
@@ -176,7 +176,12 @@ static int draw_frame(U32 frame,int opening)
     if(!check_frame(frame))return 0;
     t=clock_ms();
     if(!render_packet(packet+2))return 0;
-    draw_ms+=clock_ms()-t;
+    {
+        U32 displayed=clock_ms(),gap=displayed-last_display;
+        draw_ms+=displayed-t;
+        if(rendered&&gap>max_display_gap)max_display_gap=gap;
+        last_display=displayed;
+    }
     last=frame;rendered++;return 1;
 }
 #ifdef BUDDY_MEDIA
@@ -224,7 +229,7 @@ out:
 int main(int argc,char **argv)
 {
     const char *path,*shot=0;U32 now,target;
-    int result=1,owned=0,hold=0,held=0,preload=0,arg=1,timing_started=0;
+    int result=1,owned=0,hold=0,held=0,preload=0,arg=1,timing_started=0,movie_opened;
 #ifdef BUDDY_MEDIA
     const char *sound=0,*sound_error;
     U32 startup,sound_offset=0;
@@ -256,7 +261,10 @@ int main(int argc,char **argv)
         fprintf(stderr,"-p caches at most 60K; startup time is reported separately.\n");return 1;
     }
     path=argv[arg];
-    if(!open_movie(path))goto done;
+    opened_ms=clock_ms();
+    movie_opened=open_movie(path);
+    opened_ms=clock_ms()-opened_ms;
+    if(!movie_opened)goto done;
 #ifdef BUDDY_MEDIA
     if(network_movie&&preload){error="-p is for local movies only";goto done;}
     if(!sound&&!mute&&pcm_offset){sound=path;sound_offset=pcm_offset;}
@@ -327,6 +335,7 @@ done:
     printf("input=%s\n",network_movie?"http":"file");
 #endif
     printf("read_ms=%lu validate_ms=%lu draw_ms=%lu\n",read_ms,check_ms,draw_ms);
+    printf("open_ms=%lu max_display_gap_ms=%lu\n",opened_ms,max_display_gap);
     printf("max_read_ms=%lu max_service_gap_ms=%lu\n",max_read,max_poll);
 #ifndef BUDDY_NANOX
     printf("mode=%u restored=%u release_error=%d\n",screen_info.old_mode,screen_info.restored_mode,screen_info.release_error);
