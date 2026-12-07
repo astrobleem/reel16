@@ -2,6 +2,8 @@
  * Nano-X. Fork before GrOpen, so the child never inherits its connection. */
 #include "backend.h"
 #include "sound.h"
+#include "reelhttp.h"
+#include <string.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -24,11 +26,12 @@ static int gate=-1,ready=-1;
 static void stop_sound(int sig) { (void)sig; stopped=1; }
 static void close_fd(int *fd) { if(*fd>=0){close(*fd);*fd=-1;} }
 
-static int read_block(int fd,unsigned char *pcm_block,unsigned count)
+static int audio_service(void) { return !stopped; }
+static int read_block(int fd,unsigned char *pcm_block,unsigned count,int network)
 {
     unsigned done=0;
     while(done<count && !stopped){
-        int n=read(fd,pcm_block+done,count-done);
+        int n=network?reel_http_read(fd,pcm_block+done,count-done,audio_service):read(fd,pcm_block+done,count-done);
         if(n<0 && errno==EINTR)continue;
         if(n<=0)return 0;
         done+=n;
@@ -36,7 +39,7 @@ static int read_block(int fd,unsigned char *pcm_block,unsigned count)
     return done==count;
 }
 
-static void feed(int pcm,int dsp,int start,int notice,unsigned block,unsigned long left)
+static void feed(int pcm,int dsp,int start,int notice,unsigned block,unsigned long left,int network)
 {
     unsigned char *pcm_block=0;
     pid_t parent=getppid();
@@ -52,7 +55,7 @@ static void feed(int pcm,int dsp,int start,int notice,unsigned block,unsigned lo
     if(!pcm_block)goto done;
     while(left && !stopped && getppid()==parent){
         count=left<block?(unsigned)left:block;
-        if(!read_block(pcm,pcm_block,count)||stopped)goto done;
+        if(!read_block(pcm,pcm_block,count,network)||stopped)goto done;
         /* Beginning of the first submission is the common playback epoch.
          * On an idle DSP, its write primes DMA and returns immediately. */
         if(first)tick=clock_ms();
@@ -81,14 +84,23 @@ const char *sound_open(const char *path,unsigned long duration,int movie_fd,unsi
     unsigned long length=duration*SOUND_SAMPLES_PER_MS;
     struct stat info,movie;
     int start[2]={-1,-1},notice[2]={-1,-1};
-    int pcm=open(path,O_RDONLY),dsp=-1;
+    int network=offset && !strncmp(path,"http://",7);
+    int pcm=-1,dsp=-1;
+    unsigned long total=0;
     int32_t value;
-    if(pcm<0)return error;
+    if(network){
+        pcm=reel_http_open(path,offset,&total);
+        if(pcm<0)return "could not open elksTV PCM byte range";
+        if(total!=offset+length){close(pcm);return "incorrect elksTV PCM length";}
+    }else{
+        pcm=open(path,O_RDONLY);
+        if(pcm<0)return error;
+    }
     error="PCM must be 8000 Hz unsigned mono with matching movie duration";
-    if(fstat(pcm,&info)<0 || !S_ISREG(info.st_mode) || info.st_size<0 ||
-       offset>(unsigned long)info.st_size || (unsigned long)info.st_size-offset!=length)
+    if(!network && (fstat(pcm,&info)<0 || !S_ISREG(info.st_mode) || info.st_size<0 ||
+       offset>(unsigned long)info.st_size || (unsigned long)info.st_size-offset!=length))
         goto cleanup;
-    if(offset){
+    if(offset&&!network){
         /* open(), not dup(): the forked reader needs a separate file
          * position even though both streams live in the same inode. */
         error="cannot position embedded PCM soundtrack";
@@ -114,7 +126,7 @@ const char *sound_open(const char *path,unsigned long duration,int movie_fd,unsi
     if(worker<0)goto cleanup;
     if(!worker){
         close(start[1]);close(notice[0]);close(movie_fd);
-        feed(pcm,dsp,start[0],notice[1],(unsigned)value,length);
+        feed(pcm,dsp,start[0],notice[1],(unsigned)value,length,network);
     }
     gate=start[1];start[1]=-1;
     ready=notice[0];notice[0]=-1;

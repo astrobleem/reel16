@@ -30,11 +30,11 @@ $(OUT)/demo/MOVIE.R16: $(OUT)/demo/MOVIE.WZD $(OUT)/demo/MOVIE.PCM
 nx: $(OUT)/reel16 $(OUT)/buddynx
 $(OUT)/buddynx: $(OUT)/reel16
 	cp $< $@
-$(OUT)/reel16: buddy.c backend-nx.c backend.h sound.c sound.h cache.c walk.h runs.S $(MW)/lib/libnano-X.a
+$(OUT)/reel16: buddy.c backend-nx.c backend.h sound.c sound.h reelhttp.c reelhttp.h cache.c walk.h runs.S $(MW)/lib/libnano-X.a
 	mkdir -p $(OUT)
 	$(CC) $(filter-out -mregparmcall,$(CFLAGS)) -DELKS=1 -DBUDDY_NANOX -I$(MW)/include \
 	    -maout-heap=0x6000 -maout-stack=0x1000 \
-	    buddy.c backend-nx.c sound.c cache.c runs.S $(MW)/lib/libnano-X.a -o $@
+	    buddy.c backend-nx.c sound.c reelhttp.c cache.c runs.S $(MW)/lib/libnano-X.a -o $@
 .PHONY: nx
 
 # Host-only: exercise the actual NX renderer and compare its output against

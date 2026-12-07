@@ -2,6 +2,11 @@
  * GPL-3.0. The only platform dependencies are in backend.c. */
 #include "backend.h"
 #include "sound.h"
+#ifdef BUDDY_NANOX
+#include "reelhttp.h"
+static int network_movie;
+static unsigned long network_pos;
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,10 +39,17 @@ static int exact(void *data,unsigned count)
     U8 *p=data;unsigned n;int got;
     while(count){
         n=count;if(n>4096)n=4096;
+#ifdef BUDDY_NANOX
+        if(network_movie)got=reel_http_read(file,p,n,frame_pump);
+        else
+#endif
         got=read(file,p,n);
         if(got<0&&errno==EINTR&&!stop_requested())continue;
         if(got<=0)return 0;
         p+=got;count-=got;
+#ifdef BUDDY_NANOX
+        if(network_movie)network_pos+=(U32)got;
+#endif
         if(!frame_pump())return 0;
     }
     return 1;
@@ -46,8 +58,20 @@ static int open_movie(const char *path)
 {
     U8 h[24];U32 head,size,i,span,video_end;struct stat st;unsigned bytes;
     int embedded;
-    file=open(path,O_RDONLY);
-    if(file<0){error="cannot open movie";return 0;}
+#ifdef BUDDY_NANOX
+    network_movie=!strncmp(path,"http://",7);
+    network_pos=0;
+    if(network_movie){
+        file=reel_http_open(path,0,&size);
+        if(file<0){error="cannot open HTTP movie from elksTV";return 0;}
+    }else
+#endif
+    {
+        file=open(path,O_RDONLY);
+        if(file<0){error="cannot open movie";return 0;}
+        if(fstat(file,&st)<0||!S_ISREG(st.st_mode)||st.st_size<0){error="invalid movie file";return 0;}
+        size=(U32)st.st_size;
+    }
     if(!exact(h,24)||word(h+4)!=160||word(h+6)!=100){error="not a 160x100 WZR1/R161 movie";return 0;}
     embedded=!memcmp(h,"R161",4);
     if(!embedded&&memcmp(h,"WZR1",4)){error="not a 160x100 WZR1/R161 movie";return 0;}
@@ -56,9 +80,8 @@ static int open_movie(const char *path)
        !duration||duration>600000UL||duration>frames*1000UL/fps||
        duration<=(frames-1)*1000UL/fps){error="invalid movie timing";return 0;}
     head=(24UL+(frames+1)*4+511UL)&~511UL;
-    if(word(h+10)!=head||dword(h+20)!=16384UL||fstat(file,&st)<0||
-       !S_ISREG(st.st_mode)||st.st_size<0){error="invalid index header";return 0;}
-    size=(U32)st.st_size;video_end=size;
+    if(word(h+10)!=head||dword(h+20)!=16384UL){error="invalid index header";return 0;}
+    video_end=size;
     if(embedded){
         /* R161 uses the same video index; its last offset is also the
          * start of raw 8 kHz mono PCM. Subtraction cannot wrap. */
@@ -101,6 +124,22 @@ static int preload_movie(void)
 }
 /* Decode and disk I/O are intentionally separate for the first-frame
  * diagnostic. Normal playback still reads the same validated packets. */
+static int seek_frame(U32 position)
+{
+#ifdef BUDDY_NANOX
+    if(network_movie){
+        if(network_pos>position)return 0;
+        while(network_pos<position){
+            U32 remaining=position-network_pos;
+            unsigned chunk=remaining>max_packet?max_packet:(unsigned)remaining;
+            if(!exact(packet,chunk))return 0;
+            video_bytes+=chunk;
+        }
+        return 1;
+    }
+#endif
+    return lseek(file,(long)position,SEEK_SET)==(long)position;
+}
 static int read_frame(U32 frame)
 {
     unsigned n=(unsigned)(offsets[frame+1]-offsets[frame]);
@@ -114,7 +153,7 @@ static int read_frame(U32 frame)
             if(!frame_pump())return 0;
         }
     }else{
-        if(lseek(file,(long)offsets[frame],SEEK_SET)!=(long)offsets[frame]||!exact(packet,n)){
+        if(!seek_frame(offsets[frame])||!exact(packet,n)){
             error="frame read failed";return 0;
         }
         video_bytes+=n;
@@ -219,6 +258,7 @@ int main(int argc,char **argv)
     path=argv[arg];
     if(!open_movie(path))goto done;
 #ifdef BUDDY_NANOX
+    if(network_movie&&preload){error="-p is for local movies only";goto done;}
     if(!sound&&!mute&&pcm_offset){sound=path;sound_offset=pcm_offset;}
     if(sound){
         sound_error=sound_open(sound,duration,file,sound_offset);
@@ -284,6 +324,7 @@ done:
     printf("fps=%u video_bytes_read=%lu\n",fps,video_bytes);
 #ifdef BUDDY_NANOX
     printf("audio=%s\n",sound?(sound_offset?"embedded":"sidecar"):"off");
+    printf("input=%s\n",network_movie?"http":"file");
 #endif
     printf("read_ms=%lu validate_ms=%lu draw_ms=%lu\n",read_ms,check_ms,draw_ms);
     printf("max_read_ms=%lu max_service_gap_ms=%lu\n",max_read,max_poll);
