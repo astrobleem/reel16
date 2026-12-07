@@ -11,6 +11,7 @@
 #include <linuxmt/mem.h>
 #include <arch/param.h>
 #include <malloc.h>
+#include <string.h>
 
 typedef volatile unsigned char __far *far_bytes;
 #define FAR(seg,off) ((far_bytes)(((unsigned long)(seg)<<16)|(unsigned)(off)))
@@ -21,6 +22,11 @@ static volatile unsigned __far *ticks;
 static int clock_checked;
 static int vga;
 static unsigned pairs[16];
+#ifdef REEL16_DIRECT_VGA
+static unsigned char movie_pixels[8000], text_page[4000];
+static unsigned expanded[160], text_offset, text_cursor[2];
+static unsigned char text_saved, text_page_num;
+#endif
 static unsigned long input_at=~0UL;
 static volatile int stopped;
 static struct termios saved;
@@ -36,6 +42,26 @@ static unsigned bios(unsigned ax,unsigned *out)
     if(out)*out=bx;
     return ax;
 }
+#ifdef REEL16_DIRECT_VGA
+static int real_mode(void)
+{
+    unsigned flags, msw;
+    __asm__ volatile("pushf; pop %0" : "=r"(flags));
+    /* 8086/8088 and 80186 read bits 12..15 as ones. Do not execute
+     * the 286+ SMSW on those CPUs. Do not invoke VGA BIOS in PM. */
+    if((flags&0xf000u)==0xf000u)return 0;
+    __asm__ volatile(".byte 0x0f,0x01,0xe0" : "=a"(msw));
+    return !(msw&1);
+}
+static void bios_cursor(unsigned ax,unsigned bx,unsigned *cx,unsigned *dx)
+{
+    unsigned c=*cx,d=*dx;
+    __asm__ volatile("push %%ds; push %%es; push %%bp; push %%si; push %%di; "
+        "int $0x10; pop %%di; pop %%si; pop %%bp; pop %%es; pop %%ds"
+        : "+a"(ax),"+b"(bx),"+c"(c),"+d"(d) : : "cc","memory");
+    *cx=c;*dx=d;
+}
+#endif
 static void outbyte(unsigned port,unsigned char value)
 {__asm__ volatile("out %%al,%%dx" : : "a"(value),"d"(port) : "memory");}
 static unsigned char inbyte(unsigned port)
@@ -99,6 +125,10 @@ int screen_open(void)
 {
     static const unsigned char regs[16]={113,80,90,10,127,6,100,112,2,1,32,0,0,BUDDY_CGA_START/2,0,0};
     struct termios term;unsigned bx=0,ax,i;
+#ifdef REEL16_DIRECT_VGA
+    screen_error="direct VGA requires real mode on a 286 or newer";
+    if(!real_mode())return 0;
+#endif
     screen_error="local console unavailable";
     console=open("/dev/tty1",O_RDWR|O_NONBLOCK);
     if(console<0)return 0;
@@ -131,6 +161,18 @@ int screen_open(void)
         screen_error="Tandy CGA100 requires BIOS-reserved top 16K (INT12 <= 624K)";
         if(screen_info.bios_kb>624||screen_info.bios_kb<128)goto bad;
     }
+#ifdef REEL16_DIRECT_VGA
+    screen_error="VGA required for direct Reel16";
+    if(!vga)goto bad;
+    text_offset=*FAR(0x40,0x4e)|((unsigned)*FAR(0x40,0x4f)<<8);
+    text_page_num=*FAR(0x40,0x62);
+    screen_error="unsupported VGA text page";
+    if((text_offset&1)||text_offset>0x8000-sizeof(text_page)||text_page_num>7||
+       *FAR(0x40,0x84)!=24)goto bad;
+    for(i=0;i<sizeof(text_page);i++)text_page[i]=video[text_offset+i];
+    bios_cursor(0x0300,(unsigned)text_page_num<<8,&text_cursor[0],&text_cursor[1]);
+    text_saved=1;
+#endif
     term=saved;
     term.c_lflag&=~(ECHO|ECHONL|ICANON|ISIG|IEXTEN);
     term.c_iflag&=~(ICRNL|INLCR|IGNCR|ISTRIP|IXON|IXOFF|BRKINT);
@@ -190,6 +232,17 @@ void screen_close(void)
         bios(screen_info.old_mode,0);changed=0;
         screen_info.restored_mode=bios(0x0f00,0)&0x7f;
         screen_info.restored_rows=crt(6);
+#ifdef REEL16_DIRECT_VGA
+        if(screen_info.restored_mode!=3)screen_info.release_error=1;
+        if(text_saved&&screen_info.restored_mode==3){
+            unsigned i, c=text_cursor[0], d=text_cursor[1];
+            for(i=0;i<sizeof(text_page);i++)*FAR(0xb800,text_offset+i)=text_page[i];
+            bios(0x0500|text_page_num,0);
+            bios_cursor(0x0100,0,&c,&d);
+            c=text_cursor[0];d=text_cursor[1];
+            bios_cursor(0x0200,(unsigned)text_page_num<<8,&c,&d);
+        }
+#endif
     }
     if(locked){if(ioctl(console,DCREL_GRAPH,(void *)0)<0)screen_info.release_error=1;locked=0;}
     if(term_saved){if(tcsetattr(console,TCSAFLUSH,&saved)<0)screen_info.release_error=1;term_saved=0;}
@@ -197,6 +250,7 @@ void screen_close(void)
 }
 /* Same 160x100 pixels, doubled to 320x200 in VGA's separate framebuffer.
  * WZR1 high nibble is left, low nibble right; input bytes never change. */
+#ifndef REEL16_DIRECT_VGA
 static void vga_cells(unsigned cell,unsigned count,unsigned char value,const unsigned char *source)
 {
     unsigned row,x,n,off,off2,i,left,right;unsigned char byte;
@@ -214,14 +268,49 @@ static void vga_cells(unsigned cell,unsigned count,unsigned char value,const uns
         cell+=n;count-=n;
     }
 }
+#endif
 int render_cga_packet(const unsigned char *commands);
 int frame_pump(void);
+#ifdef REEL16_DIRECT_VGA
+static void buffered_cells(unsigned cell,unsigned count,unsigned char value,const unsigned char *source)
+{
+    if(source)memcpy(movie_pixels+cell,source,count);
+    else memset(movie_pixels+cell,value,count);
+}
+#define write_cells buffered_cells
+#else
 #define write_cells vga_cells
+#endif
 #include "walk.h"
+#ifdef REEL16_DIRECT_VGA
+static void vga_row(unsigned off)
+{
+    const unsigned *src=expanded;
+    unsigned words=160;
+    __asm__ volatile("push %%es; mov %%ax,%%es; cld; rep movsw; pop %%es"
+        : "+S"(src),"+D"(off),"+c"(words) : "a"(0xa000) : "cc","memory");
+}
+int screen_probe_ack(void){return screen_info.installed_mode==0x13;}
+#endif
 int render_packet(const unsigned char *commands)
 {
+#ifdef REEL16_DIRECT_VGA
+    unsigned y,x,off=0;
+    const unsigned char *src=movie_pixels;
+    if(!walk_packet(commands))return 0;
+    for(y=0;y<100;y++,off+=640){
+        for(x=0;x<160;x+=2){
+            unsigned pix=*src++;
+            expanded[x]=pairs[pix>>4];expanded[x+1]=pairs[pix&15];
+        }
+        vga_row(off);vga_row(off+320);
+        if((y&15)==15 && !frame_pump())return 0;
+    }
+    return 1;
+#else
     if(!vga)return render_cga_packet(commands);
     return walk_packet(commands);
+#endif
 }
 void fill_cells(unsigned cell,unsigned count,unsigned char value)
 {

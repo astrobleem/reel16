@@ -2,7 +2,7 @@
  * GPL-3.0. The only platform dependencies are in backend.c. */
 #include "backend.h"
 #include "sound.h"
-#ifdef BUDDY_NANOX
+#ifdef BUDDY_MEDIA
 #include "reelhttp.h"
 static int network_movie;
 static unsigned long network_pos;
@@ -39,7 +39,7 @@ static int exact(void *data,unsigned count)
     U8 *p=data;unsigned n;int got;
     while(count){
         n=count;if(n>4096)n=4096;
-#ifdef BUDDY_NANOX
+#ifdef BUDDY_MEDIA
         if(network_movie)got=reel_http_read(file,p,n,frame_pump);
         else
 #endif
@@ -47,7 +47,7 @@ static int exact(void *data,unsigned count)
         if(got<0&&errno==EINTR&&!stop_requested())continue;
         if(got<=0)return 0;
         p+=got;count-=got;
-#ifdef BUDDY_NANOX
+#ifdef BUDDY_MEDIA
         if(network_movie)network_pos+=(U32)got;
 #endif
         if(!frame_pump())return 0;
@@ -58,7 +58,7 @@ static int open_movie(const char *path)
 {
     U8 h[24];U32 head,size,i,span,video_end;struct stat st;unsigned bytes;
     int embedded;
-#ifdef BUDDY_NANOX
+#ifdef BUDDY_MEDIA
     network_movie=!strncmp(path,"http://",7);
     network_pos=0;
     if(network_movie){
@@ -126,7 +126,7 @@ static int preload_movie(void)
  * diagnostic. Normal playback still reads the same validated packets. */
 static int seek_frame(U32 position)
 {
-#ifdef BUDDY_NANOX
+#ifdef BUDDY_MEDIA
     if(network_movie){
         if(network_pos>position)return 0;
         while(network_pos<position){
@@ -179,7 +179,7 @@ static int draw_frame(U32 frame,int opening)
     draw_ms+=clock_ms()-t;
     last=frame;rendered++;return 1;
 }
-#ifdef BUDDY_NANOX
+#ifdef BUDDY_MEDIA
 /* These three startup probes never open the DSP or write to the movie.
  * R runs without Nano-X; G runs without any movie. F renders the real
  * validated packet, but closes the file before connecting to Nano-X. */
@@ -225,7 +225,7 @@ int main(int argc,char **argv)
 {
     const char *path,*shot=0;U32 now,target;
     int result=1,owned=0,hold=0,held=0,preload=0,arg=1,timing_started=0;
-#ifdef BUDDY_NANOX
+#ifdef BUDDY_MEDIA
     const char *sound=0,*sound_error;
     U32 startup,sound_offset=0;
     int sound_result,mute=0;
@@ -236,7 +236,7 @@ int main(int argc,char **argv)
     for(;arg<argc&&argv[arg][0]=='-';arg++){
         if(!strcmp(argv[arg],"-h"))hold=1;
         else if(!strcmp(argv[arg],"-p"))preload=1;
-#ifdef BUDDY_NANOX
+#ifdef BUDDY_MEDIA
         else if(!strcmp(argv[arg],"-a")&&arg+1<argc)sound=argv[++arg];
         else if(!strcmp(argv[arg],"-m"))mute=1;
 #endif
@@ -244,11 +244,11 @@ int main(int argc,char **argv)
         else break;
     }
     if(arg+1!=argc||argv[arg][0]=='-'
-#ifdef BUDDY_NANOX
+#ifdef BUDDY_MEDIA
        ||(mute&&sound)
 #endif
     ){
-#ifdef BUDDY_NANOX
+#ifdef BUDDY_MEDIA
         fprintf(stderr,"usage: %s [-p] [-h] [-s snapshot] [-m | -a sound.pcm] movie\n",argv[0]);
 #else
         fprintf(stderr,"usage: %s [-p] [-h] [-s snapshot] movie\n",argv[0]);
@@ -257,7 +257,7 @@ int main(int argc,char **argv)
     }
     path=argv[arg];
     if(!open_movie(path))goto done;
-#ifdef BUDDY_NANOX
+#ifdef BUDDY_MEDIA
     if(network_movie&&preload){error="-p is for local movies only";goto done;}
     if(!sound&&!mute&&pcm_offset){sound=path;sound_offset=pcm_offset;}
     if(sound){
@@ -270,7 +270,7 @@ int main(int argc,char **argv)
     if(preload&&!preload_movie())goto done;
     if(!draw_frame(0,1))goto done;
     start=clock_ms();
-#ifdef BUDDY_NANOX
+#ifdef BUDDY_MEDIA
     if(sound){
         startup=start;
         if(!sound_start()){error="Sound Blaster did not start";goto done;}
@@ -295,7 +295,7 @@ int main(int argc,char **argv)
     if(!result&&hold&&!stop_requested()){
         held=1;write(1,"BUDDY_HOLD\n",11);
         while(!stop_requested()){
-#ifdef BUDDY_NANOX
+#ifdef BUDDY_MEDIA
             if(sound && sound_poll()<0){error="Sound Blaster playback failed or underrun";result=1;break;}
 #endif
             usleep(10000UL);
@@ -305,7 +305,7 @@ done:
     if(owned&&!timing_started)startup_ms=clock_ms()-owned_start;
     if(stop_requested()&&!held){reason="Stopped";error="";result=0;}
     if(owned&&!snapshot(shot)){error="snapshot write failed";result=1;}
-#ifdef BUDDY_NANOX
+#ifdef BUDDY_MEDIA
     {
         int cancel=result || !timing_started || stop_requested();
         screen_close();
@@ -322,7 +322,7 @@ done:
     printf("cached=%d cache_bytes=%lu preload_ms=%lu startup_ms=%lu\n",cached,cache_bytes,preload_ms,startup_ms);
     printf("cache_copy_bytes=%lu active_ms=%lu\n",cache_copy_bytes,startup_ms+elapsed);
     printf("fps=%u video_bytes_read=%lu\n",fps,video_bytes);
-#ifdef BUDDY_NANOX
+#ifdef BUDDY_MEDIA
     printf("audio=%s\n",sound?(sound_offset?"embedded":"sidecar"):"off");
     printf("input=%s\n",network_movie?"http":"file");
 #endif

@@ -4,7 +4,7 @@
 #include "backend.h"
 .code16
 .text
-#ifndef BUDDY_NANOX
+#if !defined(BUDDY_NANOX) && !defined(REEL16_DIRECT_VGA)
 .global render_cga_packet
 .type render_cga_packet,@function
 render_cga_packet:

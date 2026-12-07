@@ -28,7 +28,8 @@ void movie_cache_put(unsigned offset,const void *data,unsigned bytes);
 void movie_cache_get(void *data,unsigned offset,unsigned bytes);
 int movie_cache_close(void);
 int render_packet(const unsigned char *commands);
-#ifdef BUDDY_NANOX
+#if defined(BUDDY_NANOX) || defined(REEL16_DIRECT_VGA)
+#define BUDDY_MEDIA 1
 int screen_probe_ack(void);
 #endif
 #endif /* !__ASSEMBLER__ */
