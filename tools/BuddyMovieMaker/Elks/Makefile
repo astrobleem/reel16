@@ -26,11 +26,11 @@ $(OUT)/demo/MOVIE.R16: $(OUT)/demo/MOVIE.WZD $(OUT)/demo/MOVIE.PCM
 
 # Opt-in local-console VGA on real-mode ELKS; not a Nano-X window.
 direct-vga: $(OUT)/reelfast
-$(OUT)/reelfast: buddy.c backend.c backend.h sound.c sound.h reelhttp.c reelhttp.h cache.c walk.h runs.S
+$(OUT)/reelfast: buddy.c backend.c backend.h sound.c sound.h reelhttp.c reelhttp.h cache.c walk.h runs.S vgarows.S
 	mkdir -p $(OUT)
 	$(CC) $(filter-out -mregparmcall,$(CFLAGS)) -DELKS=1 -DREEL16_DIRECT_VGA=1 \
 	    -maout-heap=0x6000 -maout-stack=0x1000 \
-	    buddy.c backend.c sound.c reelhttp.c cache.c runs.S -o $@
+	    buddy.c backend.c sound.c reelhttp.c cache.c runs.S vgarows.S -o $@
 .PHONY: direct-vga
 
 # NX is an optional client. Point MW to the src/ of a matching ELKS

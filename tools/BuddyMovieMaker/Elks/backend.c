@@ -24,7 +24,7 @@ static int vga;
 static unsigned pairs[16];
 #ifdef REEL16_DIRECT_VGA
 static unsigned char movie_pixels[8000], text_page[4000];
-static unsigned long expanded[80], expanded_pair[256];
+static unsigned long expanded_pair[256];
 static unsigned text_offset, text_cursor[2];
 static unsigned char text_saved, text_page_num;
 #endif
@@ -288,24 +288,19 @@ static void buffered_cells(unsigned cell,unsigned count,unsigned char value,cons
 #endif
 #include "walk.h"
 #ifdef REEL16_DIRECT_VGA
-static void vga_row(unsigned off)
-{
-    const unsigned long *src=expanded;
-    unsigned words=160;
-    __asm__ volatile("push %%es; mov %%ax,%%es; cld; rep movsw; pop %%es"
-        : "+S"(src),"+D"(off),"+c"(words) : "a"(0xa000) : "cc","memory");
-}
+extern void vga_rows(const unsigned char *src, const unsigned long *lut,
+                     unsigned vram_offset);
 int screen_probe_ack(void){return screen_info.installed_mode==0x13;}
 #endif
 int render_packet(const unsigned char *commands)
 {
 #ifdef REEL16_DIRECT_VGA
-    unsigned y,x,off=0;
+    unsigned y,off=0;
     const unsigned char *src=movie_pixels;
     if(!walk_packet(commands))return 0;
     for(y=0;y<100;y++,off+=640){
-        for(x=0;x<80;x++)expanded[x]=expanded_pair[*src++];
-        vga_row(off);vga_row(off+320);
+        vga_rows(src,expanded_pair,off);
+        src+=80;
         if((y&15)==15 && !frame_pump())return 0;
     }
     return 1;
