@@ -29,6 +29,9 @@ VGA_CRTC_REPEAT ?= 0
 ifeq ($(VGA_CRTC_REPEAT),1)
 VGA_CRTC_CFLAGS = -DREEL16_VGA_REPEAT=1
 endif
+ifeq ($(VGA_CRTC_REPEAT):$(VGA_386_WIDE),1:1)
+VGA_CRTC_CFLAGS += -DREEL16_VGA_WIDE=1
+endif
 direct-vga: $(OUT)/reelfast
 $(OUT)/reelfast: buddy.c backend.c backend.h sound.c sound.h reelhttp.c reelhttp.h cache.c walk.h runs.S vgarows.S
 	mkdir -p $(OUT)

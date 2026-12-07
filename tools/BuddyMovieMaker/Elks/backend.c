@@ -31,6 +31,10 @@ static unsigned text_offset, text_cursor[2];
 static unsigned char text_saved, text_page_num;
 #ifdef REEL16_VGA_REPEAT
 static int repeat_rows;
+#ifdef REEL16_VGA_WIDE
+extern int vga_wide_cpu(void);
+static int wide_rows;
+#endif
 #endif
 #endif
 static unsigned long input_at=~0UL;
@@ -226,6 +230,10 @@ int screen_open(void)
             repeat_rows=crt(9)==0x43u;
             if(!repeat_rows)reg(9,0x41u);
             screen_info.installed_scanline=crt(9);
+#ifdef REEL16_VGA_WIDE
+            wide_rows=repeat_rows && vga_wide_cpu();
+            screen_info.wide_vga=wide_rows;
+#endif
         }
 #endif
         screen_error="";return 1;
@@ -318,6 +326,10 @@ extern void vga_compare_rows(const unsigned char *src, const unsigned long *lut,
 extern void vga_rows_once(const unsigned char *,const unsigned long *,unsigned);
 extern void vga_compare_rows_once(const unsigned char *,const unsigned long *,unsigned,const unsigned char *);
 #endif
+#ifdef REEL16_VGA_WIDE
+extern void vga_rows_wide(const unsigned char *,const unsigned long *,unsigned);
+extern void vga_compare_rows_wide(const unsigned char *,const unsigned long *,unsigned,const unsigned char *);
+#endif
 int screen_probe_ack(void){return screen_info.installed_mode==0x13;}
 #endif
 int render_packet(const unsigned char *commands)
@@ -339,6 +351,10 @@ int render_packet(const unsigned char *commands)
     for(y=0;y<100;y++,off+=step){
         if(shadow){
 #ifdef REEL16_VGA_REPEAT
+#ifdef REEL16_VGA_WIDE
+            if(wide_rows)vga_compare_rows_wide(src,expanded_pair,off,shadow);
+            else
+#endif
             if(repeat_rows)vga_compare_rows_once(src,expanded_pair,off,shadow);
             else
 #endif
@@ -346,6 +362,10 @@ int render_packet(const unsigned char *commands)
             shadow+=80;
         }else {
 #ifdef REEL16_VGA_REPEAT
+#ifdef REEL16_VGA_WIDE
+            if(wide_rows)vga_rows_wide(src,expanded_pair,off);
+            else
+#endif
             if(repeat_rows)vga_rows_once(src,expanded_pair,off);
             else
 #endif

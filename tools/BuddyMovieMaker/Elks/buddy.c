@@ -335,5 +335,8 @@ done:
 #endif
     if(file>=0)close(file);
     free(offsets);free(packet);
+#ifdef REEL16_VGA_WIDE
+    printf("wide_vga=%d\n",screen_info.wide_vga);
+#endif
     return result||screen_info.release_error;
 }

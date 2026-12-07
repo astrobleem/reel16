@@ -11,6 +11,9 @@ struct screen_info {
     unsigned installed_mode,bios_kb,viewport_word;
     unsigned restored_mode, restored_rows;
     int release_error;
+#ifdef REEL16_VGA_WIDE
+    int wide_vga;
+#endif
 };
 extern struct screen_info screen_info;
 extern const char *screen_error;
