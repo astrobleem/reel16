@@ -4,6 +4,9 @@
   const $ = id => document.getElementById(id);
   const form = $("encoder-form"), fileInput = $("file"), video = $("video");
   const fpsSelect = $("fps"), dither = $("dither"), audioMode = $("audio-mode");
+  const target = $("target"), reference = $("save-reference");
+  let referenceURL = null;
+  const isTandy = () => target.value === "R16Z";
   const audioInput = $("audio-file"), audioNote = $("audio-note");
   const sourceDetail = $("source-detail"), drop = $("drop-zone"), sample = $("sample");
   const cancel = $("cancel"), encode = $("encode"), save = $("save"), status = $("status");
@@ -46,6 +49,9 @@
   }
 
   function clearOutput() {
+    reference.hidden = true;
+    reference.removeAttribute("href");
+    if (referenceURL) { URL.revokeObjectURL(referenceURL); referenceURL = null; }
     save.hidden = true;
     save.removeAttribute("href");
     if (downloadURL) { URL.revokeObjectURL(downloadURL); downloadURL = null; }
@@ -54,10 +60,11 @@
 
   function setBusy(isBusy) {
     cancel.hidden = !isBusy;
-    for (const item of [fileInput, fpsSelect, dither, audioMode, audioInput, sample, importButton, urlInput,
+    for (const item of [fileInput, target, fpsSelect, dither, audioMode, audioInput, sample, importButton, urlInput,
       archiveInput, archiveFind, archivePicker, archiveLoad]) {
       item.disabled = isBusy;
     }
+    fpsSelect.disabled = isBusy || isTandy();
     sample.disabled = isBusy || !!loadingSample;
     drop.classList.toggle("disabled", isBusy);
     encode.disabled = isBusy || !!loadingSample || !durationMs || (audioMode.value === "separate" && !audioInput.files.length);
@@ -240,6 +247,23 @@
       silent:"Creates a silent file. On systems without sound, play it with reel16 -m.",
       separate:"Use a soundtrack that starts at the same point as your video."
     }[audioMode.value];
+    if (isTandy()) audioNote.textContent = audioMode.value === "silent"
+      ? "Stores a silent track." : "Stores the PCM track for compatible players. WZPLAY is silent.";
+  }
+
+  // Preserve the user's standard frame rate when temporarily choosing Tandy.
+  let standardFps = fpsSelect.value;
+  function targetChanged() {
+    if (active) return;
+    if (isTandy()) {
+      if (!fpsSelect.disabled) standardFps = fpsSelect.value;
+      fpsSelect.value = "2";
+    } else {
+      fpsSelect.value = standardFps;
+    }
+    $("target-note").hidden = !isTandy();
+    $("format-label").textContent = target.value + " · 16 colors";
+    settingsChanged();
   }
 
   function settingsChanged() {
@@ -273,7 +297,7 @@
         pcm = await getAudio(audioFile, durationMs*(AUDIO_RATE/1000), signal, audioMode.value === "video");
         setProgress(6);
       }
-      const job = Reel16.create({fps, durationMs, dither:dither.value});
+      const job = Reel16.create({fps, durationMs, dither:dither.value, target:target.value});
       const count = job.frameCount;
       for (let index=0; index<count; ++index) {
         checkLive(signal);
@@ -289,15 +313,24 @@
       setStatus("Finishing the .R16 file…");
       checkLive(signal);
       const blob = job.finish(pcm);
+      const tandy = isTandy();
+      if (tandy) {
+        referenceURL = URL.createObjectURL(job.reference());
+        reference.href = referenceURL;
+        reference.download = "TANDY.PIX";
+      }
       downloadURL = URL.createObjectURL(blob);
       save.href = downloadURL;
-      save.download = stripName(source.name);
+      save.download = tandy ? "TANDY.R16" : stripName(source.name);
+      reference.hidden = !tandy;
       save.hidden = false;
       encode.hidden = true;
       setProgress(100);
       setStatus(save.download + " is ready. " + byteSize(blob.size) + " · " +
-        (pcm ? "8 kHz mono audio." : "silent."));
+        (tandy ? "Save both files together. On ELKS: ./WZPLAY TANDY.R16 TANDY.PIX"
+          : pcm ? "8 kHz mono audio." : "silent."));
     } catch (error) {
+      clearOutput();
       progressWrap.hidden = true;
       if (firstFrame) drawPreview(firstFrame);
       setStatus(signal.aborted ? "Encoding canceled. Your selected video is still here."
@@ -636,13 +669,15 @@
     if (files.length !== 1) {setStatus("Drop one video file at a time.", true); return;}
     void loadVideo(files[0]);
   });
+  target.addEventListener("change", targetChanged);
   [fpsSelect, dither, audioMode, audioInput].forEach(item => item.addEventListener("change", settingsChanged));
   cancel.addEventListener("click", () => { if (active) active.abort(); });
   form.addEventListener("submit", runEncoder);
   window.addEventListener("beforeunload", () => {
     if (sourceURL) URL.revokeObjectURL(sourceURL);
     if (downloadURL) URL.revokeObjectURL(downloadURL);
+    if (referenceURL) URL.revokeObjectURL(referenceURL);
   });
-  audioHint();
+  targetChanged();
   if (!context || !screen) setStatus("This browser does not support the canvas encoder.", true);
 })();

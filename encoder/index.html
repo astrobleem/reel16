@@ -75,6 +75,14 @@
         </details>
 
         <div class="section-title second"><span class="ordinal">02</span><h2>Set the playback options</h2></div>
+        <label for="target" class="audio-mode">Playback target
+          <select id="target" aria-describedby="target-note">
+            <option value="R161" selected>Standard · R161</option>
+            <option value="R16Z">Tandy · R16Z (experimental)</option>
+          </select>
+        </label>
+        <p id="target-note" class="field-note" hidden>For the R16Z-aware WZPLAY only, not Nano-X or VGA.
+          Save both files. WZPLAY displays video only. A partial final frame is padded to ½ second with silence.</p>
         <div class="selector-grid">
           <label for="fps">Frame rate
             <select id="fps">
@@ -122,7 +130,7 @@
           <i style="--swatch:#555555"></i><i style="--swatch:#5555ff"></i><i style="--swatch:#55ff55"></i><i style="--swatch:#55ffff"></i>
           <i style="--swatch:#ff5555"></i><i style="--swatch:#ff55ff"></i><i style="--swatch:#ffff55"></i><i style="--swatch:#ffffff"></i>
         </div>
-        <div class="spec"><span>R161 · 16 colors</span><span id="source-detail">Waiting for a video</span></div>
+        <div class="spec"><span id="format-label">R161 · 16 colors</span><span id="source-detail">Waiting for a video</span></div>
       </section>
       
       <div class="action-area">
@@ -136,6 +144,7 @@
         <div class="actions" id="actions">
           <button id="cancel" type="button" class="secondary" hidden>Cancel</button>
           <button id="encode" type="submit" disabled>Encode .R16 <span aria-hidden="true">↗</span></button>
+          <a id="save-reference" class="save" hidden>Save .PIX <span aria-hidden="true">↓</span></a>
           <a id="save" class="save" hidden>Save .R16 <span aria-hidden="true">↓</span></a>
         </div>
       </div>

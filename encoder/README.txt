@@ -6,6 +6,18 @@ No server, installation or network connection is needed for file conversion.
 Choose a compatible video (MP4 H.264/AAC or WebM is a good start), encode
 and save the .R16. The browser may not accept older AVI codecs.
 
+Playback target defaults to Standard (R161) for the existing players.
+For the experimental ELKS Tandy WZPLAY only, select Tandy (R16Z).
+The encoder locks to 2 fps. Save BOTH TANDY.R16 and TANDY.PIX from
+the same encode. Put the pair beside WZPLAY, then at the ELKS console:
+    ./WZPLAY TANDY.R16 TANDY.PIX
+WZPLAY displays video only. The movie still stores 8 kHz mono PCM.
+A partial last frame is held to its 500 ms boundary with silence added
+at the end. If a scene change exceeds the 8,000-byte delta buffer,
+the encoder stops rather than crop or change the picture. Choose
+Standard for a compatible R161 player instead. The standard Nano-X
+and VGA players cannot read R16Z.
+
 For Internet Archive:
 Open Import from Archive.org and paste a public Details or MP4/WebM link.
 If the Archive CDN blocks direct browser import, choose Download instead
