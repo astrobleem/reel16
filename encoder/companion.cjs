@@ -72,6 +72,32 @@ async function fetchArchive(url,file,signal) {
   await pipeline(Readable.fromWeb(response.body),cap,createWriteStream(file,{flags:"wx"}),{signal});
 }
 
+const ytMessages = Object.freeze({
+  format: "YouTube did not offer a compatible MP4 with both picture and sound. Open a local MP4 or WebM instead.",
+  blocked: "YouTube refused this import. Open a local MP4 or WebM you have permission to use.",
+  network: "Could not make a secure connection to YouTube. You can still open a local video.",
+  deadline: "The import timed out. Try again or open a local MP4 or WebM instead.",
+  executable: "Could not start yt-dlp. Check the official executable beside the launcher, or open a local video.",
+  empty: "No video was downloaded. This import accepts public videos up to 10 minutes and 100 MB. You can still open a local video.",
+  media: "The downloaded file was not a usable MP4 under 100 MB. Open a local MP4 or WebM instead.",
+  generic: "Could not import this YouTube video. Check that it is public and use a current yt-dlp, or open a local MP4 or WebM."
+});
+class YouTubeImportError extends Error {
+  constructor(kind) {
+    super(ytMessages[kind]);
+  }
+}
+function youtubeFailure(stderr) {
+  // Consider yt-dlp's final error, not earlier warnings or a video title.
+  // Never expose raw stderr, which can contain URLs or local paths.
+  const last = stderr.split(/\r?\n/).findLast(line => /^ERROR:/i.test(line)) || "";
+  if (/requested format is not available|no (?:video )?formats? (?:found|available)/i.test(last)) return "format";
+  if (/certificate_verify_failed|certificate verify failed/i.test(last)) return "network";
+  if (/http (?:error |status )?403\b|sign in to confirm|video is private/i.test(last)) return "blocked";
+  if (/timed?\s*out|socket timeout/i.test(last)) return "deadline";
+  return "generic";
+}
+
 async function fetchMp4(yt, link, file, signal) {
   const deno=findTool("deno"), engine=deno?"deno:"+deno:"node:"+process.execPath;
   const argv=["--ignore-config","--no-plugin-dirs","--no-playlist","--no-progress","--no-part","--no-mtime",
@@ -80,9 +106,14 @@ async function fetchMp4(yt, link, file, signal) {
     "--format","b[ext=mp4][vcodec^=avc1][acodec^=mp4a][height<=480]/18",
     "--js-runtimes",engine,"-o",file,"--",link];
   await new Promise((resolve,reject)=>{
-    const child=spawn(yt,argv,{cwd:path.dirname(file),windowsHide:true,shell:false,stdio:"ignore",signal});
-    child.once("error",reject);
-    child.once("close",code=>code===0?resolve():reject(new Error("Download failed")));
+    let tail=Buffer.alloc(0);
+    const limit=8192;
+    const child=spawn(yt,argv,{cwd:path.dirname(file),windowsHide:true,shell:false,stdio:["ignore","ignore","pipe"],signal});
+    child.stderr.on("data",chunk=>{
+      tail=Buffer.concat([tail,chunk.subarray(-limit)]).subarray(-limit);
+    });
+    child.once("error",error=>reject(error.name==="AbortError"?error:new YouTubeImportError("executable")));
+    child.once("close",code=>code===0?resolve():reject(new YouTubeImportError(youtubeFailure(tail.toString("utf8")))));
   });
 }
 function send(res,status,text,type="text/plain; charset=utf-8"){
@@ -123,18 +154,27 @@ async function request(req,res,origin,token,yt) {
       const file=path.join(temp,webm?"video.webm":"video.mp4");
       if(archive)await fetchArchive(url,file,ctrl.signal);
       else await fetchMp4(yt,url,file,ctrl.signal);
-      const info=await stat(file);
-      if(!info.isFile()||info.size<12||info.size>maxBytes) throw new Error("Bad media size");
+      const info=await stat(file).catch(error=>{
+        if(!archive && error.code==="ENOENT")throw new YouTubeImportError("empty");
+        throw error;
+      });
+      if(!info.isFile()||info.size<12||info.size>maxBytes) {
+        throw archive?new Error("Bad media size"):new YouTubeImportError("media");
+      }
       const fd=await open(file,"r");
       try {
         const b=Buffer.alloc(12);
         await fd.read(b,0,12,0);
-        if(webm?b.readUInt32BE(0)!==0x1a45dfa3:b.toString("ascii",4,8)!=="ftyp") throw new Error("Not a supported video");
+        if(webm?b.readUInt32BE(0)!==0x1a45dfa3:b.toString("ascii",4,8)!=="ftyp") {
+          throw archive?new Error("Not a supported video"):new YouTubeImportError("media");
+        }
       } finally { await fd.close(); }
       res.writeHead(200,{"Content-Type":webm?"video/webm":"video/mp4","Content-Length":info.size,"Cache-Control":"no-store"});
       await pipeline(createReadStream(file),res,{signal:ctrl.signal});
-    } catch {
-      send(res,ctrl.signal.aborted?408:422,archive?"Could not fetch this public Archive video. Check that it is downloadable and under 100 MB.":"Import failed. Check that the video is available, 10 minutes or shorter, and offered as a compatible MP4. Use a current yt-dlp release.");
+    } catch (error) {
+      const message=archive?"Could not fetch this public Archive video. Check that it is downloadable and under 100 MB.":
+        ctrl.signal.aborted?ytMessages.deadline:error instanceof YouTubeImportError?error.message:ytMessages.generic;
+      send(res,ctrl.signal.aborted?408:422,message);
     } finally {
       clearTimeout(timer);
       if(temp) await rm(temp,{recursive:true,force:true}).catch(()=>{});
@@ -166,4 +206,4 @@ if(require.main===module) {
     execFile(cmd,argv,{windowsHide:true},()=>{});
   });
 }
-module.exports={canonical,archiveURL};
+module.exports={canonical,archiveURL,youtubeFailure};
