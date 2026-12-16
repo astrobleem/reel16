@@ -13,7 +13,8 @@ const {Readable, Transform} = require("node:stream");
 const fileTypes = new Map([
   ["/","text/html; charset=utf-8"],["/index.html","text/html; charset=utf-8"],
   ["/style.css","text/css; charset=utf-8"],["/app.js","text/javascript; charset=utf-8"],
-  ["/codec.js","text/javascript; charset=utf-8"],["/sample.mp4","video/mp4"]
+  ["/codec.js","text/javascript; charset=utf-8"],["/sample.mp4","video/mp4"],
+  ["/WZPLAY.SH","text/plain; charset=utf-8"]
 ]);
 const maxBytes=100*1024*1024, win=process.platform==="win32";
 let busy = false;

@@ -28,6 +28,8 @@ for(const [,id,options] of html.matchAll(/<select id="([^"]+)"[^>]*>([\s\S]*?)<\
   if(option) el(id).value=option[1];
 }
 assert.match(html,/<option value="R16Z">/);
+assert.match(html,/<a href="WZPLAY\.SH" download>/);
+assert.equal(fs.readFileSync(path.join(__dirname,"WZPLAY.SH"),"utf8").includes("\r"), false);
 global.window=new EventTarget();
 window.Reel16=Reel16;
 global.document={createElement:()=>new Element(),getElementById:el};
@@ -66,7 +68,7 @@ async function submit(){
   assert.equal(el("save").download,"TANDY.R16");
   assert.equal(el("save-reference").download,"TANDY.PIX");
   assert.equal(el("save-reference").hidden,false);
-  assert.match(el("status").textContent,/WZPLAY TANDY.R16 TANDY.PIX/);
+  assert.match(el("status").textContent,/sh WZPLAY\.SH TANDY\.R16 TANDY\.PIX/);
   change("target","R161");
   assert.equal(el("fps").value,"8");assert.equal(el("fps").disabled,false);
   assert.equal(objects.size,1);assert.equal(el("save-reference").hidden,true);

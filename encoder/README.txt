@@ -9,8 +9,13 @@ and save the .R16. The browser may not accept older AVI codecs.
 Playback target defaults to Standard (R161) for the existing players.
 For the experimental ELKS Tandy WZPLAY only, select Tandy (R16Z).
 The encoder locks to 2 fps. Save BOTH TANDY.R16 and TANDY.PIX from
-the same encode. Put the pair beside WZPLAY, then at the ELKS console:
-    ./WZPLAY TANDY.R16 TANDY.PIX
+the same encode. Put the pair and WZPLAY.SH beside the WZPLAY binary, then
+at the ELKS console:
+    sh WZPLAY.SH TANDY.R16 TANDY.PIX
+Press Esc or Space to stop. Use the launcher rather than running WZPLAY
+directly: it keeps progress messages off the console during graphics,
+prints the result after returning to text, and preserves the exit status.
+Direct console output can freeze longer clips.
 WZPLAY displays video only. The movie still stores 8 kHz mono PCM.
 A partial last frame is held to its 500 ms boundary with silence added
 at the end. If a scene change exceeds the 8,000-byte delta buffer,

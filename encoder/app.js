@@ -327,7 +327,7 @@
       encode.hidden = true;
       setProgress(100);
       setStatus(save.download + " is ready. " + byteSize(blob.size) + " · " +
-        (tandy ? "Save both files together. On ELKS: ./WZPLAY TANDY.R16 TANDY.PIX"
+        (tandy ? "Put both files and the WZPLAY launcher beside WZPLAY. On ELKS: sh WZPLAY.SH TANDY.R16 TANDY.PIX"
           : pcm ? "8 kHz mono audio." : "silent."));
     } catch (error) {
       clearOutput();
