@@ -70,12 +70,19 @@ separate ELKS download command for each one. A single movie is called
 and so on. Run the printed command on ELKS with networking up:
 
 ```sh
-urlget http://192.168.1.50:8086/MOVIE1.R16 > movie1.r16
-ls -l movie1.r16
+mkdir dmovie1 && urlget http://192.168.1.50:8086/MOVIE1.R16 > dmovie1/movie1.r16
+wc -c dmovie1/movie1.r16
 ```
 
-Compare the file size with the number elksTV printed. The Little Crossing
-demo is 2,059,520 bytes. Stop elksTV with **Ctrl+C** when you're done.
+Use a fresh directory so a failed transfer cannot overwrite an existing
+movie. If the directory already exists, choose a different unused 8.3
+directory name in both lines. Do not move the download over a working copy.
+
+Compare the byte count with the number elksTV printed before playing the
+new path. `urlget` can exit successfully even after an HTTP error or a
+truncated transfer. A matching size catches those common failures but
+does not prove the file contents match. The Little Crossing demo is
+2,059,520 bytes. Stop elksTV with **Ctrl+C** when you're done.
 
 ### Optional HTTPS bridge for WebNX
 

@@ -285,6 +285,17 @@ func makeHandler(movies map[string]movie, bridge http.Handler, local, client net
 	})
 }
 
+// Create a fresh DOS-compatible directory before giving urlget a path.
+// Neither urlget's exit status nor ELKS mv's replacement behavior can
+// protect a working copy. The printed command never replaces that copy.
+func printDownload(out io.Writer, base, name string, m movie) {
+	file := strings.ToLower(name)
+	dir := "d" + strings.TrimSuffix(file, ".r16")
+	staged := dir + "/" + file
+	fmt.Fprintf(out, "\n%q (%d bytes):\n  mkdir %s && urlget %s/%s > %s\n  wc -c %s\n", m.label, m.size, dir, base, name, staged, staged)
+	fmt.Fprintln(out, "  Use the new file only if the byte count matches. If the directory exists, choose a new name in both lines.")
+}
+
 func run(args []string, out, errs io.Writer) error {
 	f := flag.NewFlagSet("elksTV", flag.ContinueOnError)
 	f.SetOutput(errs)
@@ -347,7 +358,7 @@ func run(args []string, out, errs io.Writer) error {
 	slices.Sort(keys)
 	for _, name := range keys {
 		m := movies[name]
-		fmt.Fprintf(out, "\n%q (%d bytes):\n  urlget %s/%s > %s\n", m.label, m.size, base, name, strings.ToLower(name))
+		printDownload(out, base, name, m)
 	}
 	if bridge != nil {
 		if *anyPublic {
