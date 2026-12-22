@@ -248,7 +248,12 @@ int main(int argc,char **argv)
     }
 done:
     if(owned&&!timing_started)startup_ms=clock_ms()-owned_start;
-    if(stop_requested()&&!held){reason="Stopped";error="";result=0;}
+    const int stopped=stop_requested();
+    if(stopped&&!held){reason="Stopped";error="";result=0;}
+#ifdef BUDDY_NANOX
+    /* Stop DMA before snapshot I/O or the Nano-X close can delay it. */
+    if(sound && stopped)sound_finish(1);
+#endif
     if(owned&&!snapshot(shot)){error="snapshot write failed";result=1;}
 #ifdef BUDDY_NANOX
     {
