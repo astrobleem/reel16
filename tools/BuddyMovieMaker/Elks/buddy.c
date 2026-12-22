@@ -42,23 +42,26 @@ static int exact(void *data,unsigned count)
     }
     return 1;
 }
-static int open_movie(const char *path)
+static int open_movie(const char *path,U32 expected)
 {
     U8 h[24];U32 head,size,i,span,video_end;struct stat st;unsigned bytes;
     int embedded;
     file=open(path,O_RDONLY);
     if(file<0){error="cannot open movie";return 0;}
+    if(fstat(file,&st)<0||!S_ISREG(st.st_mode)||st.st_size<0){error="not a regular movie file";return 0;}
+    size=(U32)st.st_size;
+    if(expected&&size!=expected){error="file length differs from expected download size";return 0;}
     if(!exact(h,24)||word(h+4)!=160||word(h+6)!=100){error="not a 160x100 WZR1/R161 movie";return 0;}
     embedded=!memcmp(h,"R161",4);
+    if(expected&&!embedded){error="download is not a Reel16 R161 movie";return 0;}
     if(!embedded&&memcmp(h,"WZR1",4)){error="not a 160x100 WZR1/R161 movie";return 0;}
     fps=word(h+8);frames=dword(h+12);duration=dword(h+16);
     if((fps!=2&&fps!=4&&fps!=8&&fps!=16)||!frames||frames>9600UL||
        !duration||duration>600000UL||duration>frames*1000UL/fps||
        duration<=(frames-1)*1000UL/fps){error="invalid movie timing";return 0;}
     head=(24UL+(frames+1)*4+511UL)&~511UL;
-    if(word(h+10)!=head||dword(h+20)!=16384UL||fstat(file,&st)<0||
-       !S_ISREG(st.st_mode)||st.st_size<0){error="invalid index header";return 0;}
-    size=(U32)st.st_size;video_end=size;
+    if(word(h+10)!=head||dword(h+20)!=16384UL){error="invalid index header";return 0;}
+    video_end=size;
     if(embedded){
         /* R161 uses the same video index; its last offset is also the
          * start of raw 8 kHz mono PCM. Subtraction cannot wrap. */
@@ -78,6 +81,43 @@ static int open_movie(const char *path)
     packet=malloc(max_packet);
     if(!packet){error="not enough memory for frame packet";return 0;}
     return 1;
+}
+static int valid_frame(unsigned n)
+{
+    unsigned len=word(packet);
+    if(!len||len>n-2||!validate_packet(packet+2,len)){error="invalid run packet";return 0;}
+    return 1;
+}
+/* Download checking is read-only. Walk every packet, even those playback
+ * might skip, then read the complete PCM tail without opening a device. */
+static int verify_download(const char *count,const char *path)
+{
+    U32 expected=0,i,left;unsigned digit,n;int ok=0;
+    for(;*count;count++){
+        if(*count<'0'||*count>'9')break;
+        digit=(unsigned)(*count-'0');
+        if(expected>(0x7fffffffUL-digit)/10UL)break;
+        expected=expected*10UL+digit;
+    }
+    if(*count||!expected){error="expected a positive decimal file length";goto done;}
+    if(!open_movie(path,expected))goto done;
+    if(lseek(file,(long)offsets[0],SEEK_SET)!=(long)offsets[0]){error="frame seek failed";goto done;}
+    for(i=0;i<frames;i++){
+        n=(unsigned)(offsets[i+1]-offsets[i]);
+        if(!exact(packet,n)){error="frame read failed";goto done;}
+        if(!valid_frame(n))goto done;
+    }
+    for(left=duration*SOUND_SAMPLES_PER_MS;left;left-=n){
+        n=(unsigned)(left>max_packet?max_packet:left);
+        if(!exact(packet,n)){error="embedded PCM read failed";goto done;}
+    }
+    ok=1;
+done:
+    if(file>=0&&close(file)<0){ok=0;error="movie close failed";}
+    free(offsets);free(packet);
+    if(ok)printf("Verified Reel16 download: %lu bytes, %lu frames.\n",expected,frames);
+    else fprintf(stderr,"Incomplete or invalid Reel16 download: %s.\n",error);
+    return !ok;
 }
 /* Explicit -p only: short movies up to 60K of frame data. The original
  * format, validation, playback clock, and streaming default are unchanged.
@@ -102,7 +142,7 @@ static int preload_movie(void)
 static int draw_frame(U32 frame,int opening)
 {
     unsigned n=(unsigned)(offsets[frame+1]-offsets[frame]);
-    unsigned len,off,chunk;
+    unsigned off,chunk;
     U32 t=clock_ms(),spent;
     if(cached){
         for(off=0;off<n;off+=chunk){
@@ -119,8 +159,7 @@ static int draw_frame(U32 frame,int opening)
     }
     spent=clock_ms()-t;read_ms+=spent;if(!cached&&spent>max_read)max_read=spent;
     if(!opening&&clock_ms()-start>=duration)return 1;
-    t=clock_ms();len=word(packet);
-    if(!len||len>n-2||!validate_packet(packet+2,len)){error="invalid run packet";return 0;}
+    t=clock_ms();if(!valid_frame(n))return 0;
     check_ms+=clock_ms()-t;t=clock_ms();
     if(!render_packet(packet+2))return 0;
     draw_ms+=clock_ms()-t;
@@ -135,6 +174,10 @@ int main(int argc,char **argv)
     U32 startup,sound_offset=0;
     int sound_result,mute=0;
 #endif
+    if(argc>1&&!strcmp(argv[1],"-v")){
+        if(argc==4)return verify_download(argv[2],argv[3]);
+        fprintf(stderr,"usage: %s -v expected-bytes movie.r16\n",argv[0]);return 1;
+    }
     for(;arg<argc&&argv[arg][0]=='-';arg++){
         if(!strcmp(argv[arg],"-h"))hold=1;
         else if(!strcmp(argv[arg],"-p"))preload=1;
@@ -155,10 +198,11 @@ int main(int argc,char **argv)
 #else
         fprintf(stderr,"usage: %s [-p] [-h] [-s snapshot] movie\n",argv[0]);
 #endif
-        fprintf(stderr,"-p caches at most 60K; startup time is reported separately.\n");return 1;
+        fprintf(stderr,"-p caches at most 60K; startup time is reported separately.\n");
+        fprintf(stderr,"-v expected-bytes movie.r16 checks a download without playing it.\n");return 1;
     }
     path=argv[arg];
-    if(!open_movie(path))goto done;
+    if(!open_movie(path,0))goto done;
 #ifdef BUDDY_NANOX
     if(!sound&&!mute&&pcm_offset){sound=path;sound_offset=pcm_offset;}
     if(sound){

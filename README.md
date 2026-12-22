@@ -80,9 +80,21 @@ directory name in both lines. Do not move the download over a working copy.
 
 Compare the byte count with the number elksTV printed before playing the
 new path. `urlget` can exit successfully even after an HTTP error or a
-truncated transfer. A matching size catches those common failures but
-does not prove the file contents match. The Little Crossing demo is
-2,059,520 bytes. Stop elksTV with **Ctrl+C** when you're done.
+truncated transfer. With a player built from this source, you can check
+the download from the ELKS prompt before starting Nano-X:
+
+```sh
+./reel16 -v 2059520 dmovie1/movie1.r16
+```
+
+Use the exact printed size for your movie (2,059,520 bytes for The Little
+Crossing). With Nano-X running, append `&& ./reel16 dmovie1/movie1.r16`
+to play the staged file only after the check succeeds. The check reads the
+whole file without writing to it: it validates the frame index and each
+video packet, and reads the embedded audio to the end. With an older
+player, at least compare the `wc -c` result by hand. Neither check
+establishes that every byte matches the source; raw audio has no checksum.
+Don't use a failed download. Stop elksTV with **Ctrl+C** when you're done.
 
 ### Optional HTTPS bridge for WebNX
 
