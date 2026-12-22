@@ -1,0 +1,61 @@
+#!/bin/sh
+# Run beside reel16 on ELKS with networking and Nano-X already up.
+usage()
+{
+    echo "usage: r16get [-m] expected-bytes http://host:port/movie.r16 NEWDIR" >&2
+    exit 2
+}
+
+mute=
+if [ "$1" = -m ]; then
+    mute=-m
+    shift
+fi
+[ "$#" = 3 ] || usage
+# The ELKS shell's negated bracket glob can match the end of a word.
+# Use only positive classes before creating a directory or making a request.
+d='[0-9]'
+d2=$d$d
+d4=$d2$d2
+d8=$d4$d4
+case "$1" in
+    $d|$d2|$d2$d|$d4|$d4$d|$d4$d2|$d4$d2$d|$d8|$d8$d|$d8$d2) ;;
+    *) usage ;;
+esac
+case "$1" in
+    *[123456789]*) ;;
+    *) usage ;;
+esac
+case "$2" in
+    http://?*) ;;
+    *) usage ;;
+esac
+# Only a new simple DOS-compatible directory in the current directory.
+c='[a-zA-Z0-9_]'
+c2=$c$c
+c4=$c2$c2
+c8=$c4$c4
+case "$3" in
+    $c|$c2|$c2$c|$c4|$c4$c|$c4$c2|$c4$c2$c|$c8) ;;
+    *) usage ;;
+esac
+if [ ! -x ./reel16 ]; then
+    echo "Put the Reel16 player with -v support beside this script." >&2
+    exit 2
+fi
+dir=./$3
+movie=$dir/movie.r16
+mkdir "$dir" || {
+    echo "Cannot create a fresh directory: $dir. Choose another name." >&2
+    exit 1
+}
+urlget "$2" > "$movie" || {
+    echo "Download failed: $movie was not played." >&2
+    exit 1
+}
+# urlget may exit successfully on a short download or HTTP error.
+./reel16 -v "$1" "$movie" || {
+    echo "Verification failed: $movie was not played." >&2
+    exit 1
+}
+exec ./reel16 $mute "$movie"
