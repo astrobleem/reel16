@@ -236,7 +236,8 @@ func hostOkay(r *http.Request, local netip.Addr, port int) bool {
 	return local.IsLoopback() && host == "10.0.2.2"
 }
 
-func makeHandler(movies map[string]movie, bridge http.Handler, local, client netip.Addr, port int, weather ...http.Handler) http.Handler {
+// Optional feeds are weather first, then satellite; a nil slot stays disabled.
+func makeHandler(movies map[string]movie, bridge http.Handler, local, client netip.Addr, port int, feeds ...http.Handler) http.Handler {
 	slots := make(chan struct{}, 8)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -265,8 +266,12 @@ func makeHandler(movies map[string]movie, bridge http.Handler, local, client net
 			http.Error(w, "too many transfers", http.StatusServiceUnavailable)
 			return
 		}
-		if r.URL.Path == wxPath && len(weather) > 0 && weather[0] != nil {
-			weather[0].ServeHTTP(w, r)
+		if r.URL.Path == wxPath && len(feeds) > 0 && feeds[0] != nil {
+			feeds[0].ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path == satPath && len(feeds) > 1 && feeds[1] != nil {
+			feeds[1].ServeHTTP(w, r)
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/https/") && bridge != nil {
@@ -309,6 +314,7 @@ func run(args []string, out, errs io.Writer) error {
 	starters := f.Bool("https", false, "enable the public HTTPS bridge with starter bookmarks")
 	anyPublic := f.Bool("https-any", false, "allow any public HTTPS hostname on this trusted LAN")
 	weatherFlag := f.Bool("weather-callaway", false, "enable supplemental NWS Callaway County alerts")
+	satFlag := f.String("satellite-file", "", "share one locally prepared .SAT snapshot (no provider lookup)")
 	var hosts list
 	f.Var(&hosts, "https-host", "allow this exact public HTTPS host (repeat as needed)")
 	f.Usage = func() {
@@ -321,9 +327,9 @@ func run(args []string, out, errs io.Writer) error {
 		}
 		return err
 	}
-	if f.NArg() == 0 && len(hosts) == 0 && !*starters && !*anyPublic && !*weatherFlag {
+	if f.NArg() == 0 && len(hosts) == 0 && !*starters && !*anyPublic && !*weatherFlag && *satFlag == "" {
 		f.Usage()
-		return errors.New("select a movie or enable a specific HTTPS host")
+		return errors.New("select a movie or opt into a specific relay source")
 	}
 	if *port < 1024 || *port > 65535 {
 		return errors.New("-port must be 1024 through 65535")
@@ -355,6 +361,15 @@ func run(args []string, out, errs io.Writer) error {
 			return err
 		}
 	}
+	var satellite http.Handler
+	if *satFlag != "" {
+		sat, err := newSatelliteRelay(*satFlag)
+		if err != nil {
+			return err
+		}
+		defer sat.Close()
+		satellite = sat
+	}
 	listener, err := net.Listen("tcp4", net.JoinHostPort(ip.String(), strconv.Itoa(*port)))
 	if err != nil {
 		return err
@@ -384,8 +399,14 @@ func run(args []string, out, errs io.Writer) error {
 	if weather != nil {
 		fmt.Fprintf(out, "\nSupplemental NWS Callaway snapshot: %s%s\n", base, wxPath)
 	}
+	if satellite != nil {
+		fmt.Fprintf(out, "\nPrepared local satellite snapshot (no provider lookup): %s%s\n", base, satPath)
+		fmt.Fprintf(out, "  mkdir sat && urlget %s%s > sat/goes20.sat\n", base, satPath)
+		fmt.Fprintln(out, "  wc -c sat/goes20.sat")
+		fmt.Fprintln(out, "  12809 bytes = image, 9 = unavailable; the separate wxsat viewer checks header and age. Use a new directory if sat already exists.")
+	}
 	srv := &http.Server{
-		Handler:           makeHandler(movies, bridge, ip, client, *port, weather),
+		Handler:           makeHandler(movies, bridge, ip, client, *port, weather, satellite),
 		ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 8 * time.Minute, IdleTimeout: 15 * time.Second,
 		MaxHeaderBytes: maxHeaders,
