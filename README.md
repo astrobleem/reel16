@@ -64,8 +64,8 @@ your ELKS machine's LAN IPv4 to restrict access to that one computer.
 If Windows prompts, allow private-network access only. Do not forward
 elksTV's port to the internet.
 
-elksTV serves only the movie files named on the command line. It prints a
-separate ELKS download command for each one. A single movie is called
+In movie-only mode, elksTV serves only the files named on the command
+line. It prints a separate ELKS download command for each one. A single movie is called
 `MOVIE.R16` on the wire; several become `MOVIE1.R16`, `MOVIE2.R16`,
 and so on. Run the printed command on ELKS with networking up:
 
@@ -122,6 +122,43 @@ from ELKS to elksTV is plain HTTP, so don't use it for passwords or
 sign-ins. Private destinations, IP literals and nonstandard HTTPS ports
 are rejected even in `-https-any` mode. This is for basic pages, links
 and images, not JavaScript-heavy sites.
+
+### Optional weather and satellite feeds
+
+The current elksTV source also has two independent opt-in feeds. On the
+modern computer:
+
+```sh
+./elksTV -bind 192.168.1.50 -weather-callaway
+./elksTV -bind 192.168.1.50 -satellite-file ./GOES20.SAT
+```
+
+Use `.\elksTV.exe` on Windows. Both options can be combined; use
+`-client` to limit access to your ELKS machine.
+
+- **Weather:** `-weather-callaway` fetches National Weather Service alerts
+  for Callaway County, Missouri, when requested. Read its text feed on ELKS
+  with `urlget http://192.168.1.50:8086/WXCALLAW.TXT`. It returns `WX1`
+  snapshots, including unavailable, stale and partial states. This is
+  supplemental information, not an emergency warning system or an all-clear.
+- **Satellite:** `-satellite-file` shares a single locally prepared
+  Upper Mississippi Valley GOES-19 GeoColor product. The route returns
+  a 12,809-byte `WXS1L` snapshot less than 20 minutes old or a 9-byte
+  `WXS1U` unavailable marker. It checks format and observation age, not
+  image provenance; it does **not** acquire NOAA images or convert JPEGs.
+  Image credit: CIRA/NOAA; imagery is informational only.
+
+To stage the satellite response on ELKS:
+
+```sh
+mkdir sat && urlget http://192.168.1.50:8086/GOES20.SAT > sat/goes20.sat
+wc -c sat/goes20.sat
+```
+
+Use a fresh directory. A byte count alone is not validation; do not replace
+a working viewer file without checking HTTP success and the complete product
+and observation time. The weather and satellite viewers, downloader and
+satellite converter are separate tools, not installed by Reel16 or elksTV.
 
 ### Offline
 
