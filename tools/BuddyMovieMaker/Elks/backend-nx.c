@@ -15,7 +15,8 @@ static unsigned char image[WIDTH / 2 * HEIGHT];
 static GR_BITMAP masks[16][WORDS * BAND]; /* 1280 bytes, independent of movie length */
 static GR_WINDOW_ID win;
 static GR_GC_ID gc;
-static unsigned char dirty[HEIGHT / BAND];
+/* Exclusive right word; zero right means no dirty pixels in the band. */
+static unsigned char dirty_left[HEIGHT / BAND],dirty_right[HEIGHT / BAND];
 static volatile int stopped;
 static int connected, have_frame, painting, exposed;
 static unsigned long next_poll;
@@ -51,23 +52,35 @@ static void events(void)
  * through GrBitmap instead, not pixel-by-pixel client/server requests. */
 static void paint(void)
 {
-    unsigned band,w,n,col,l,r,used,bit; const unsigned char *src;
-    if(exposed){memset(dirty,1,sizeof(dirty)); exposed=0;}
+    unsigned band,w,n,col,l,r,used,bit,left,wide,horizontal,words,skip;
+    const unsigned char *src;
+    if(exposed){
+        memset(dirty_left,0,sizeof(dirty_left));
+        memset(dirty_right,WORDS,sizeof(dirty_right));
+        exposed=0;
+    }
     for(band=0;band<HEIGHT/BAND && !stopped;band++){
-        if(!dirty[band])continue;
-        dirty[band]=0;used=0;src=image+band*(BAND*WIDTH/2);
+        if(!dirty_right[band])continue;
+        left=dirty_left[band];wide=dirty_right[band]-left;
+        dirty_right[band]=0;used=0;
+        src=image+band*(BAND*WIDTH/2)+left*8;
+        words=wide*BAND;horizontal=wide;skip=(WORDS-wide)*8;
         memset(masks,0,sizeof(masks));
-        for(w=0;w<WORDS*BAND;w++){
+        /* Repack the selected word columns for each of the four rows.
+         * GrBitmap rows are still word-aligned and every pixel in the
+         * rectangle is repainted, including new backgrounds. */
+        for(w=0;w<words;w++){
             bit=0x8000U;
             for(n=0;n<8;n++){
                 l=*src>>4;r=*src++ & 15;
                 masks[l][w]|=bit; masks[r][w]|=bit>>1;
                 used|=(1U<<l)|(1U<<r);bit>>=2;
             }
+            if(skip && !--horizontal){if(w+1<words)src+=skip;horizontal=wide;}
         }
         for(col=0;col<16;col++)if(used&(1U<<col)){
             GrSetGCForeground(gc,palette[col]);
-            GrBitmap(win,gc,0,band*BAND,WIDTH,BAND,masks[col]);
+            GrBitmap(win,gc,left*16,band*BAND,wide*16,BAND,masks[col]);
         }
         if((band&3)==3)events();
     }
@@ -110,18 +123,36 @@ void screen_close(void)
     GrClose();connected=0;gc=0;win=0;
 }
 int frame_pump(void);
+/* The existing comparison has already found a changed span. Mark its
+ * copied range conservatively, without rescanning pixels. A span that
+ * crosses a row boundary uses the whole band width. */
+static void extend_dirty(unsigned band,unsigned cell,unsigned count)
+{
+    unsigned x,left,right;
+    if(!dirty_left[band] && dirty_right[band]==WORDS)return;
+    x=cell%(WIDTH/2);
+    if(count>WIDTH/2-x){left=0;right=WORDS;}
+    else{left=x>>3;right=(x+count+7)>>3;}
+    if(!dirty_right[band] || left<dirty_left[band])dirty_left[band]=left;
+    if(right>dirty_right[band])dirty_right[band]=right;
+}
 static void write_cells(unsigned cell,unsigned count,unsigned char v,const unsigned char *src)
 {
     unsigned n,b;
     while(count){
         b=cell/(BAND*WIDTH/2);n=(b+1)*(BAND*WIDTH/2)-cell;if(n>count)n=count;
         if(src){
-            if(memcmp(image+cell,src,n)){memcpy(image+cell,src,n);dirty[b]=1;}
+            if(memcmp(image+cell,src,n)){
+                if(!exposed && have_frame)extend_dirty(b,cell,n);
+                memcpy(image+cell,src,n);
+            }
             src+=n;
         }else{
-            /* Compare the whole span, not just its first cell. */
             unsigned i;for(i=0;i<n;i++)if(image[cell+i]!=v)break;
-            if(i!=n){memset(image+cell+i,v,n-i);dirty[b]=1;}
+            if(i!=n){
+                if(!exposed && have_frame)extend_dirty(b,cell+i,n-i);
+                memset(image+cell+i,v,n-i);
+            }
         }
         cell+=n;count-=n;
     }
