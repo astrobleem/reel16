@@ -16,6 +16,7 @@ static U8 *packet;
 static U32 *offsets,frames,duration,rendered,last=0xffffffffUL;
 static unsigned fps,max_packet;
 static int cached;
+static int snapshot_ready;
 static U32 preload_ms,startup_ms,cache_bytes,cache_copy_bytes,owned_start;
 static int file=-1;
 static U32 pcm_offset;
@@ -161,7 +162,11 @@ static int draw_frame(U32 frame,int opening)
     if(!opening&&clock_ms()-start>=duration)return 1;
     t=clock_ms();if(!valid_frame(n))return 0;
     check_ms+=clock_ms()-t;t=clock_ms();
+    /* An interrupted decoder can have changed only part of its image.
+     * Do not label that image with the last fully delivered frame. */
+    snapshot_ready=0;
     if(!render_packet(packet+2))return 0;
+    snapshot_ready=1;
     draw_ms+=clock_ms()-t;
     last=frame;rendered++;return 1;
 }
@@ -268,7 +273,11 @@ done:
     /* Stop DMA before snapshot I/O or the Nano-X close can delay it. */
     if(sound && stopped)sound_finish(1);
 #endif
-    if(owned&&!snapshot(shot)){error="snapshot write failed";result=1;}
+    if(owned&&shot){
+        if(!snapshot_ready)
+            puts("snapshot=not-written (no complete current frame)");
+        else if(!snapshot(shot)){error="snapshot write failed";result=1;}
+    }
 #ifdef BUDDY_NANOX
     {
         int cancel=result || !timing_started || stop_requested();
