@@ -72,6 +72,21 @@ static void initial_sync(void)
     }
 }
 
+/* A rectangle of identical palette pixels needs no monochrome mask.
+ * Test only its selected word columns, not the untouched row margins. */
+static int solid_color(const unsigned char *src,unsigned wide,unsigned *color)
+{
+    unsigned row,n,bytes=wide*8;
+    unsigned char value=*src;
+    if((value>>4)!=(value&15))return 0;
+    for(row=0;row<BAND;row++){
+        for(n=0;n<bytes;n++)if(src[n]!=value)return 0;
+        if(row+1<BAND)src+=WIDTH/2;
+    }
+    *color=value&15;
+    return 1;
+}
+
 /* The stock ELKS server has no GrArea. Submit monochrome masks per color
  * through GrBitmap instead, not pixel-by-pixel client/server requests. */
 static void paint(void)
@@ -88,6 +103,11 @@ static void paint(void)
         left=dirty_left[band];wide=dirty_right[band]-left;
         dirty_right[band]=0;used=0;
         src=image+band*(BAND*WIDTH/2)+left*8;
+        if(solid_color(src,wide,&col)){
+            GrSetGCForeground(gc,palette[col]);
+            GrFillRect(win,gc,left*16,band*BAND,wide*16,BAND);
+            goto band_done;
+        }
         words=wide*BAND;horizontal=wide;skip=(WORDS-wide)*8;
         /* Repack the selected word columns for each of the four rows.
          * GrBitmap rows are still word-aligned and every pixel in the
@@ -130,6 +150,7 @@ static void paint(void)
             GrSetGCForeground(gc,palette[col]);
             GrBitmap(win,gc,left*16,band*BAND,wide*16,BAND,masks[col]);
         }
+band_done:
         if((band&3)==3)events();
     }
     GrFlush();
