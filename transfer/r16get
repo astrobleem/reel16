@@ -49,13 +49,26 @@ mkdir "$dir" || {
     echo "Cannot create a fresh directory: $dir. Choose another name." >&2
     exit 1
 }
+# mkdir above succeeded, so this stage belongs to this invocation. Remove
+# only its own file and empty directory on failure; keep verified movies
+# and never touch a pre-existing directory or use recursive removal.
+discard_stage()
+{
+    if rm -f "$movie" && rmdir "$dir"; then
+        echo "Failed stage removed. Retry with the same directory name." >&2
+    else
+        echo "Could not remove the failed stage: $dir" >&2
+    fi
+}
 urlget "$2" > "$movie" || {
     echo "Download failed: $movie was not played." >&2
+    discard_stage
     exit 1
 }
 # urlget may exit successfully on a short download or HTTP error.
 ./reel16 -v "$1" "$movie" || {
     echo "Verification failed: $movie was not played." >&2
+    discard_stage
     exit 1
 }
 exec ./reel16 $mute "$movie"
