@@ -168,7 +168,7 @@ static int draw_frame(U32 frame,int opening)
 int main(int argc,char **argv)
 {
     const char *path,*shot=0;U32 now,target;
-    int result=1,owned=0,hold=0,held=0,preload=0,arg=1,timing_started=0;
+    int result=1,owned=0,hold=0,held=0,preload=0,arg=1,timing_started=0,overrun=0;
 #ifdef BUDDY_NANOX
     const char *sound=0,*sound_error;
     U32 startup,sound_offset=0,sound_next=0;
@@ -240,7 +240,12 @@ int main(int argc,char **argv)
             if(sound_poll()<0){error="Sound Blaster playback failed or underrun";break;}
         }
 #endif
-        if(now>=duration){result=0;break;}
+        if(now>=duration){
+            /* The wall/audio deadline is unchanged. Reaching it is not a
+             * full delivery if the deadline forced video frames to be skipped. */
+            overrun=rendered!=frames || last!=frames-1;
+            result=0;break;
+        }
         target=now*fps/1000UL;if(target>=frames)target=frames-1;
         if(target!=last){if(!draw_frame(target,0))break;}
         else usleep(10000UL);
@@ -275,6 +280,11 @@ done:
 #endif
     if(!movie_cache_close()){error="movie cache release failed";result=1;}
     if(result)reason="Error";
+    else if(overrun){
+        /* Only classify after ordinary audio drain and screen/cache cleanup.
+         * Never truncate sound or mislabel a deliberate early cancellation. */
+        reason="Overrun";error="video frame deadline missed";result=1;
+    }
     printf("status=%s error=%s held_after_timing=%d\n",reason,*error?error:"none",held);
     printf("frames=%lu/%lu last=%lu unshown=%lu\n",rendered,frames,last,frames-rendered);
     printf("duration_ms=%lu elapsed_ms=%lu opening_before_clock=1\n",duration,elapsed);
