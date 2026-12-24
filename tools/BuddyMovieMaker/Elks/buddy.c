@@ -171,7 +171,7 @@ int main(int argc,char **argv)
     int result=1,owned=0,hold=0,held=0,preload=0,arg=1,timing_started=0;
 #ifdef BUDDY_NANOX
     const char *sound=0,*sound_error;
-    U32 startup,sound_offset=0;
+    U32 startup,sound_offset=0,sound_next=0;
     int sound_result,mute=0;
 #endif
     if(argc>1&&!strcmp(argv[1],"-v")){
@@ -231,6 +231,15 @@ int main(int argc,char **argv)
     for(;;){
         now=clock_ms()-start;
         if(!frame_pump()){reason="Stopped";result=0;break;}
+#ifdef BUDDY_NANOX
+        /* Observe a failed worker during normal playback, not just after
+         * the entire movie or in -h. WNOHANG never waits for DMA; checking
+         * every 30ms preserves the existing absolute media clock. */
+        if(sound&&now>=sound_next){
+            sound_next=now+30UL;
+            if(sound_poll()<0){error="Sound Blaster playback failed or underrun";break;}
+        }
+#endif
         if(now>=duration){result=0;break;}
         target=now*fps/1000UL;if(target>=frames)target=frames-1;
         if(target!=last){if(!draw_frame(target,0))break;}
