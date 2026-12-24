@@ -236,7 +236,7 @@ func hostOkay(r *http.Request, local netip.Addr, port int) bool {
 	return local.IsLoopback() && host == "10.0.2.2"
 }
 
-func makeHandler(movies map[string]movie, bridge http.Handler, local, client netip.Addr, port int) http.Handler {
+func makeHandler(movies map[string]movie, bridge http.Handler, local, client netip.Addr, port int, weather ...http.Handler) http.Handler {
 	slots := make(chan struct{}, 8)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -263,6 +263,10 @@ func makeHandler(movies map[string]movie, bridge http.Handler, local, client net
 			defer func() { <-slots }()
 		default:
 			http.Error(w, "too many transfers", http.StatusServiceUnavailable)
+			return
+		}
+		if r.URL.Path == wxPath && len(weather) > 0 && weather[0] != nil {
+			weather[0].ServeHTTP(w, r)
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/https/") && bridge != nil {
@@ -304,6 +308,7 @@ func run(args []string, out, errs io.Writer) error {
 	clientFlag := f.String("client", "", "optional ELKS client IPv4 to allow")
 	starters := f.Bool("https", false, "enable the public HTTPS bridge with starter bookmarks")
 	anyPublic := f.Bool("https-any", false, "allow any public HTTPS hostname on this trusted LAN")
+	weatherFlag := f.Bool("weather-callaway", false, "enable supplemental NWS Callaway County alerts")
 	var hosts list
 	f.Var(&hosts, "https-host", "allow this exact public HTTPS host (repeat as needed)")
 	f.Usage = func() {
@@ -316,7 +321,7 @@ func run(args []string, out, errs io.Writer) error {
 		}
 		return err
 	}
-	if f.NArg() == 0 && len(hosts) == 0 && !*starters && !*anyPublic {
+	if f.NArg() == 0 && len(hosts) == 0 && !*starters && !*anyPublic && !*weatherFlag {
 		f.Usage()
 		return errors.New("select a movie or enable a specific HTTPS host")
 	}
@@ -342,6 +347,13 @@ func run(args []string, out, errs io.Writer) error {
 	bridge, bookmarks, err := bridgeSetup(*starters, *anyPublic, hosts)
 	if err != nil {
 		return err
+	}
+	var weather http.Handler
+	if *weatherFlag {
+		weather, err = newWeatherRelay()
+		if err != nil {
+			return err
+		}
 	}
 	listener, err := net.Listen("tcp4", net.JoinHostPort(ip.String(), strconv.Itoa(*port)))
 	if err != nil {
@@ -369,8 +381,11 @@ func run(args []string, out, errs io.Writer) error {
 			fmt.Fprintf(out, "  %s: %s/https/%s%s\n", b.title, base, b.host, b.path)
 		}
 	}
+	if weather != nil {
+		fmt.Fprintf(out, "\nSupplemental NWS Callaway snapshot: %s%s\n", base, wxPath)
+	}
 	srv := &http.Server{
-		Handler:           makeHandler(movies, bridge, ip, client, *port),
+		Handler:           makeHandler(movies, bridge, ip, client, *port, weather),
 		ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 8 * time.Minute, IdleTimeout: 15 * time.Second,
 		MaxHeaderBytes: maxHeaders,
