@@ -13,6 +13,11 @@
 #define WORDS (WIDTH / 16)
 static unsigned char image[WIDTH / 2 * HEIGHT];
 static GR_BITMAP masks[16][WORDS * BAND]; /* 1280 bytes, independent of movie length */
+/* Avoid variable shifts in the packed-pixel loop on the 8086. */
+static const unsigned color_bit[16]={
+    1U,2U,4U,8U,16U,32U,64U,128U,
+    256U,512U,1024U,2048U,4096U,8192U,16384U,32768U
+};
 static GR_WINDOW_ID win;
 static GR_GC_ID gc,pair_gc;
 static unsigned pair_fg=16,pair_bg=16;
@@ -71,7 +76,7 @@ static void initial_sync(void)
  * through GrBitmap instead, not pixel-by-pixel client/server requests. */
 static void paint(void)
 {
-    unsigned band,w,n,col,l,r,used,bit,left,wide,horizontal,words,skip,remaining,fg,bg;
+    unsigned band,w,n,col,l,r,used,bit,left,wide,horizontal,words,skip,remaining,fg,bg,lb,rb;
     const unsigned char *src;
     if(exposed){
         memset(dirty_left,0,sizeof(dirty_left));
@@ -84,7 +89,6 @@ static void paint(void)
         dirty_right[band]=0;used=0;
         src=image+band*(BAND*WIDTH/2)+left*8;
         words=wide*BAND;horizontal=wide;skip=(WORDS-wide)*8;
-        memset(masks,0,sizeof(masks));
         /* Repack the selected word columns for each of the four rows.
          * GrBitmap rows are still word-aligned and every pixel in the
          * rectangle is repainted, including new backgrounds. */
@@ -92,8 +96,19 @@ static void paint(void)
             bit=0x8000U;
             for(n=0;n<8;n++){
                 l=*src>>4;r=*src++ & 15;
+                lb=color_bit[l];rb=color_bit[r];
+                /* Clear only the active width of a mask that this band
+                 * actually uses, once before its first bit. Unused masks
+                 * are never submitted. Reinitialize used even across
+                 * exposure and dirty-width changes. */
+                if(!(used&lb)){
+                    memset(masks[l],0,words*sizeof(GR_BITMAP));used|=lb;
+                }
+                if(!(used&rb)){
+                    memset(masks[r],0,words*sizeof(GR_BITMAP));used|=rb;
+                }
                 masks[l][w]|=bit; masks[r][w]|=bit>>1;
-                used|=(1U<<l)|(1U<<r);bit>>=2;
+                bit>>=2;
             }
             if(skip && !--horizontal){if(w+1<words)src+=skip;horizontal=wide;}
         }
