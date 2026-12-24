@@ -14,7 +14,8 @@
 static unsigned char image[WIDTH / 2 * HEIGHT];
 static GR_BITMAP masks[16][WORDS * BAND]; /* 1280 bytes, independent of movie length */
 static GR_WINDOW_ID win;
-static GR_GC_ID gc;
+static GR_GC_ID gc,pair_gc;
+static unsigned pair_fg=16,pair_bg=16;
 /* Exclusive right word; zero right means no dirty pixels in the band. */
 static unsigned char dirty_left[HEIGHT / BAND],dirty_right[HEIGHT / BAND];
 static volatile int stopped;
@@ -52,7 +53,7 @@ static void events(void)
  * through GrBitmap instead, not pixel-by-pixel client/server requests. */
 static void paint(void)
 {
-    unsigned band,w,n,col,l,r,used,bit,left,wide,horizontal,words,skip;
+    unsigned band,w,n,col,l,r,used,bit,left,wide,horizontal,words,skip,remaining,fg,bg;
     const unsigned char *src;
     if(exposed){
         memset(dirty_left,0,sizeof(dirty_left));
@@ -78,7 +79,21 @@ static void paint(void)
             }
             if(skip && !--horizontal){if(w+1<words)src+=skip;horizontal=wide;}
         }
-        for(col=0;col<16;col++)if(used&(1U<<col)){
+        /* Exactly two colors are complements across the entire dirty
+         * rectangle. One opaque bitmap replaces both transparent masks.
+         * For any other palette cardinality keep the original draw path. */
+        remaining=used&(used-1U);
+        if(pair_gc && remaining && !(remaining&(remaining-1U))){
+            for(bg=0;!(used&(1U<<bg));bg++){}
+            for(fg=bg+1;!(remaining&(1U<<fg));fg++){}
+            if(pair_fg!=fg){
+                GrSetGCForeground(pair_gc,palette[fg]);pair_fg=fg;
+            }
+            if(pair_bg!=bg){
+                GrSetGCBackground(pair_gc,palette[bg]);pair_bg=bg;
+            }
+            GrBitmap(win,pair_gc,left*16,band*BAND,wide*16,BAND,masks[fg]);
+        }else for(col=0;col<16;col++)if(used&(1U<<col)){
             GrSetGCForeground(gc,palette[col]);
             GrBitmap(win,gc,left*16,band*BAND,wide*16,BAND,masks[col]);
         }
@@ -109,6 +124,8 @@ int screen_open(void)
     gc=GrNewGC();
     if(!win||!gc){screen_close();return 0;}
     GrSetGCUseBackground(gc,GR_FALSE);
+    pair_gc=GrNewGC();
+    if(pair_gc)GrSetGCUseBackground(pair_gc,GR_TRUE);
     GrSelectEvents(win,GR_EVENT_MASK_EXPOSURE|GR_EVENT_MASK_CLOSE_REQ|GR_EVENT_MASK_KEY_DOWN);
     GrMapWindow(win);
     GrSetFocus(win);
@@ -118,6 +135,8 @@ int screen_open(void)
 void screen_close(void)
 {
     if(!connected)return;
+    if(pair_gc)GrDestroyGC(pair_gc);
+    pair_gc=0;pair_fg=16;pair_bg=16;
     if(gc)GrDestroyGC(gc);
     if(win)GrDestroyWindow(win);
     GrClose();connected=0;gc=0;win=0;
