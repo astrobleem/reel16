@@ -273,6 +273,7 @@ int main(int argc,char **argv)
         fprintf(stderr,"usage: %s [-p] [-h] [-s snapshot] movie\n",argv[0]);
 #endif
         fprintf(stderr,"-p caches at most 60K; startup time is reported separately.\n");
+        fprintf(stderr,"-h holds the final frame after complete playback only.\n");
         fprintf(stderr,"-v expected-bytes movie.r16 checks a download without playing it.\n");return 1;
     }
     path=argv[arg];
@@ -325,7 +326,10 @@ int main(int argc,char **argv)
         else usleep(10000UL);
     }
     elapsed=clock_ms()-start;
-    if(!result&&hold&&!stop_requested()){
+    /* A hold is a successful preview-completion marker. An already
+     * missed frame must report Overrun without waiting for another key.
+     * Keep result clear here so the normal audio drain still runs. */
+    if(!result&&hold&&!overrun&&!stop_requested()){
         held=1;write(1,"BUDDY_HOLD\n",11);
         while(!stop_requested()){
 #ifdef BUDDY_NANOX
