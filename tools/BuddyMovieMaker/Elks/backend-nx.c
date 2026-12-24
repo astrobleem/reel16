@@ -49,6 +49,24 @@ static void events(void)
            (e.type==GR_EVENT_TYPE_KEY_DOWN && e.keystroke.ch==MWKEY_ESCAPE))stopped=1;
     }
 }
+/* Before the first frame starts the media clock, fence the asynchronous
+ * window map/draw requests and drain the already queued events. Normal
+ * runtime polling stays asynchronous; later exposures are never dropped. */
+static void initial_sync(void)
+{
+    GR_WINDOW_INFO info;
+    GR_EVENT e;
+    unsigned i;
+    GrGetWindowInfo(win,&info);
+    for(i=0;i<32 && !stopped;i++){
+        GrGetNextEventTimeout(&e,20);
+        if(e.type==GR_EVENT_TYPE_NONE || e.type==GR_EVENT_TYPE_TIMEOUT)break;
+        if(e.type==GR_EVENT_TYPE_EXPOSURE)exposed=1;
+        if(e.type==GR_EVENT_TYPE_CLOSE_REQ ||
+           (e.type==GR_EVENT_TYPE_KEY_DOWN && e.keystroke.ch==MWKEY_ESCAPE))stopped=1;
+    }
+}
+
 /* The stock ELKS server has no GrArea. Submit monochrome masks per color
  * through GrBitmap instead, not pixel-by-pixel client/server requests. */
 static void paint(void)
@@ -180,8 +198,23 @@ static void write_cells(unsigned cell,unsigned count,unsigned char v,const unsig
 int render_packet(const unsigned char *commands)
 {
     int ok;
+    unsigned i;
     painting=1;ok=walk_packet(commands);
-    if(ok){if(!have_frame)exposed=1;have_frame=1;paint();}
+    if(ok){
+        if(!have_frame){
+            /* The initial map exposure is satisfied by our full first
+             * frame. Finish pending visible work before returning to the
+             * caller that starts the clock and audio. */
+            initial_sync();
+            if(!stopped){
+                exposed=1;have_frame=1;paint();
+                initial_sync();
+                for(i=0;i<3 && exposed && !stopped;i++){
+                    paint();initial_sync();
+                }
+            }
+        }else paint();
+    }
     painting=0;return ok&&!stopped;
 }
 int snapshot(const char *path)
