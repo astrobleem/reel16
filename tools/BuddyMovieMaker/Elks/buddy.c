@@ -12,8 +12,18 @@
 
 typedef unsigned char U8;
 typedef unsigned long U32;
-static U8 *packet;
-static U32 *offsets,frames,duration,rendered,last=0xffffffffUL;
+#define MAX_FRAMES 9600UL
+#define INDEX_PAGE_FRAMES 128U
+/* Valid packets occupy 1..32 whole 512-byte sectors. Store sector counts
+ * minus one in five bits: 9,600 frames need 6,000 bytes, not 38,404.
+ * Page anchors and one decoded page retain exact random-access offsets
+ * without rereading a mutable index or allocating another far segment. */
+static U8 *packet,*index_spans;
+static U32 index_anchors[(MAX_FRAMES+INDEX_PAGE_FRAMES-1)/INDEX_PAGE_FRAMES];
+static U32 index_page[INDEX_PAGE_FRAMES+1];
+static unsigned index_active=(unsigned)-1;
+static U32 first_offset,last_offset;
+static U32 frames,duration,rendered,last=0xffffffffUL;
 static unsigned fps,max_packet;
 static int cached;
 static int snapshot_ready;
@@ -43,9 +53,74 @@ static int exact(void *data,unsigned count)
     }
     return 1;
 }
+static void put_span(unsigned frame,unsigned sectors)
+{
+    unsigned bit=frame*5U,byte=bit>>3,shift=bit&7U,value=sectors-1U;
+    index_spans[byte]|=(U8)(value<<shift);
+    if(shift>3U)index_spans[byte+1]|=(U8)(value>>(8U-shift));
+}
+static unsigned get_span(unsigned frame)
+{
+    unsigned bit=frame*5U,byte=bit>>3,shift=bit&7U;
+    unsigned value=(unsigned)index_spans[byte]>>shift;
+    if(shift>3U)value|=(unsigned)index_spans[byte+1]<<(8U-shift);
+    return (value&31U)+1U;
+}
+/* Sequentially validate the entire on-disk index before display or sound.
+ * Reuse the decode page as the 512-byte input window during admission. */
+static int open_index(U32 first,U32 end)
+{
+    U32 i=0,prev,next,span,remain;
+    unsigned n,j,bytes=(unsigned)((frames*5UL+7UL)>>3);
+    if(end<=first||(end&511UL)){
+        error="invalid frame index";return 0;
+    }
+    index_spans=malloc(bytes);
+    if(!index_spans){error="not enough memory for frame index";return 0;}
+    memset(index_spans,0,bytes);
+    if(!exact(&prev,4)||prev!=first){error="invalid frame index";return 0;}
+    while(i<frames){
+        remain=frames-i;
+        n=(unsigned)(remain>INDEX_PAGE_FRAMES?INDEX_PAGE_FRAMES:remain);
+        index_anchors[(unsigned)(i/INDEX_PAGE_FRAMES)]=prev;
+        if(!exact(index_page,n*4U)){error="invalid frame index";return 0;}
+        for(j=0;j<n;j++,i++){
+            next=index_page[j];
+            if(next<=prev||next>end||(next&511UL)){
+                error="invalid frame bounds";return 0;
+            }
+            span=next-prev;
+            if(span>16384UL){error="invalid frame bounds";return 0;}
+            if(span>max_packet)max_packet=(unsigned)span;
+            put_span((unsigned)i,(unsigned)(span>>9));
+            prev=next;
+        }
+    }
+    if(prev!=end){error="invalid frame index";return 0;}
+    first_offset=first;last_offset=end;index_active=(unsigned)-1;
+    return 1;
+}
+/* Lookups are O(1) within a page, including playback jumps; only a page
+ * transition decodes up to 128 sector counts. All offsets derive from the
+ * originally validated index, never from a second disk read. */
+static U32 frame_bounds(U32 frame,unsigned *length)
+{
+    unsigned page=(unsigned)(frame/INDEX_PAGE_FRAMES);
+    unsigned slot=(unsigned)(frame%INDEX_PAGE_FRAMES);
+    if(index_active!=page){
+        U32 base=(U32)page*INDEX_PAGE_FRAMES,remain=frames-base;
+        unsigned j,n=(unsigned)(remain>INDEX_PAGE_FRAMES?INDEX_PAGE_FRAMES:remain);
+        index_page[0]=index_anchors[page];
+        for(j=0;j<n;j++)
+            index_page[j+1]=index_page[j]+((U32)get_span((unsigned)(base+j))<<9);
+        index_active=page;
+    }
+    *length=(unsigned)(index_page[slot+1]-index_page[slot]);
+    return index_page[slot];
+}
 static int open_movie(const char *path,U32 expected)
 {
-    U8 h[24];U32 head,size,i,span,video_end;struct stat st;unsigned bytes;
+    U8 h[24];U32 head,size,span,video_end;struct stat st;
     int embedded;
     file=open(path,O_RDONLY);
     if(file<0){error="cannot open movie";return 0;}
@@ -57,7 +132,7 @@ static int open_movie(const char *path,U32 expected)
     if(expected&&!embedded){error="download is not a Reel16 R161 movie";return 0;}
     if(!embedded&&memcmp(h,"WZR1",4)){error="not a 160x100 WZR1/R161 movie";return 0;}
     fps=word(h+8);frames=dword(h+12);duration=dword(h+16);
-    if((fps!=2&&fps!=4&&fps!=8&&fps!=16)||!frames||frames>9600UL||
+    if((fps!=2&&fps!=4&&fps!=8&&fps!=16)||!frames||frames>MAX_FRAMES||
        !duration||duration>600000UL||duration>frames*1000UL/fps||
        duration<=(frames-1)*1000UL/fps){error="invalid movie timing";return 0;}
     head=(24UL+(frames+1)*4+511UL)&~511UL;
@@ -70,15 +145,7 @@ static int open_movie(const char *path,U32 expected)
         if(span>=size){error="invalid embedded PCM length";return 0;}
         pcm_offset=video_end=size-span;
     }
-    bytes=(unsigned)((frames+1)*4);
-    offsets=malloc(bytes);
-    if(!offsets){error="not enough memory for frame index";return 0;}
-    if(!exact(offsets,bytes)||offsets[0]!=head||offsets[frames]!=video_end||(video_end&511UL)){error="invalid frame index";return 0;}
-    for(i=0;i<frames;i++){
-        span=offsets[i+1]-offsets[i];
-        if((offsets[i]&511UL)||offsets[i+1]<=offsets[i]||span>16384UL){error="invalid frame bounds";return 0;}
-        if(span>max_packet)max_packet=(unsigned)span;
-    }
+    if(!open_index(head,video_end))return 0;
     packet=malloc(max_packet);
     if(!packet){error="not enough memory for frame packet";return 0;}
     return 1;
@@ -93,7 +160,7 @@ static int valid_frame(unsigned n)
  * might skip, then read the complete PCM tail without opening a device. */
 static int verify_download(const char *count,const char *path)
 {
-    U32 expected=0,i,left;unsigned digit,n;int ok=0;
+    U32 expected=0,i,left,pos;unsigned digit,n;int ok=0;
     for(;*count;count++){
         if(*count<'0'||*count>'9')break;
         digit=(unsigned)(*count-'0');
@@ -102,12 +169,15 @@ static int verify_download(const char *count,const char *path)
     }
     if(*count||!expected){error="expected a positive decimal file length";goto done;}
     if(!open_movie(path,expected))goto done;
-    if(lseek(file,(long)offsets[0],SEEK_SET)!=(long)offsets[0]){error="frame seek failed";goto done;}
+    pos=first_offset;
+    if(lseek(file,(long)pos,SEEK_SET)!=(long)pos){error="frame seek failed";goto done;}
     for(i=0;i<frames;i++){
-        n=(unsigned)(offsets[i+1]-offsets[i]);
+        if(frame_bounds(i,&n)!=pos){error="invalid decoded frame index";goto done;}
         if(!exact(packet,n)){error="frame read failed";goto done;}
         if(!valid_frame(n))goto done;
+        pos+=n;
     }
+    if(pos!=last_offset){error="invalid decoded frame index";goto done;}
     for(left=duration*SOUND_SAMPLES_PER_MS;left;left-=n){
         n=(unsigned)(left>max_packet?max_packet:left);
         if(!exact(packet,n)){error="embedded PCM read failed";goto done;}
@@ -115,7 +185,7 @@ static int verify_download(const char *count,const char *path)
     ok=1;
 done:
     if(file>=0&&close(file)<0){ok=0;error="movie close failed";}
-    free(offsets);free(packet);
+    free(index_spans);free(packet);
     if(ok)printf("Verified Reel16 download: %lu bytes, %lu frames.\n",expected,frames);
     else fprintf(stderr,"Incomplete or invalid Reel16 download: %s.\n",error);
     return !ok;
@@ -125,11 +195,11 @@ done:
  * Report this up-front I/O separately; do not present it as free throughput. */
 static int preload_movie(void)
 {
-    U32 bytes=offsets[frames]-offsets[0],t=clock_ms(),off,read_at,spent;
+    U32 bytes=last_offset-first_offset,t=clock_ms(),off,read_at,spent;
     unsigned n;
     if(bytes>61440UL){error="-p movie data exceeds 60K cache limit";return 0;}
     if(!movie_cache_open((unsigned)bytes)){error="not enough memory for -p cache";return 0;}
-    if(lseek(file,(long)offsets[0],SEEK_SET)!=(long)offsets[0]){error="preload seek failed";return 0;}
+    if(lseek(file,(long)first_offset,SEEK_SET)!=(long)first_offset){error="preload seek failed";return 0;}
     for(off=0;off<bytes;off+=n){
         n=(unsigned)(bytes-off);if(n>max_packet)n=max_packet;if(n>4096)n=4096;
         read_at=clock_ms();
@@ -142,18 +212,17 @@ static int preload_movie(void)
 }
 static int draw_frame(U32 frame,int opening)
 {
-    unsigned n=(unsigned)(offsets[frame+1]-offsets[frame]);
-    unsigned off,chunk;
-    U32 t=clock_ms(),spent;
+    unsigned n,off,chunk;
+    U32 pos=frame_bounds(frame,&n),t=clock_ms(),spent;
     if(cached){
         for(off=0;off<n;off+=chunk){
             chunk=n-off;if(chunk>4096)chunk=4096;
-            movie_cache_get(packet+off,(unsigned)(offsets[frame]-offsets[0])+off,chunk);
+            movie_cache_get(packet+off,(unsigned)(pos-first_offset)+off,chunk);
             cache_copy_bytes+=chunk;
             if(!frame_pump())return 0;
         }
     }else{
-        if(lseek(file,(long)offsets[frame],SEEK_SET)!=(long)offsets[frame]||!exact(packet,n)){
+        if(lseek(file,(long)pos,SEEK_SET)!=(long)pos||!exact(packet,n)){
             error="frame read failed";return 0;
         }
         video_bytes+=n;
@@ -211,7 +280,7 @@ int main(int argc,char **argv)
 #ifdef BUDDY_NANOX
     if(!sound&&!mute&&pcm_offset){sound=path;sound_offset=pcm_offset;}
     if(sound){
-        sound_error=sound_open(sound,duration,file,sound_offset);
+        sound_error=sound_open(sound,duration,file,sound_offset,index_spans,packet);
         if(sound_error){error=sound_error;goto done;}
     }
 #endif
@@ -311,6 +380,6 @@ done:
     printf("rows=%u installed=%u restored=%u scanline=%u\n",screen_info.old_rows,screen_info.installed_rows,screen_info.restored_rows,screen_info.installed_scanline);
 #endif
     if(file>=0)close(file);
-    free(offsets);free(packet);
+    free(index_spans);free(packet);
     return result||screen_info.release_error;
 }

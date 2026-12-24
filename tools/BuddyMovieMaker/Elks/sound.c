@@ -75,7 +75,8 @@ done:
     exit(failed && !stopped);
 }
 
-const char *sound_open(const char *path,unsigned long duration,int movie_fd,unsigned long offset)
+const char *sound_open(const char *path,unsigned long duration,int movie_fd,unsigned long offset,
+                       void *video_index,void *video_packet)
 {
     const char *error="cannot open PCM soundtrack";
     unsigned long length=duration*SOUND_SAMPLES_PER_MS;
@@ -114,6 +115,11 @@ const char *sound_open(const char *path,unsigned long duration,int movie_fd,unsi
     if(worker<0)goto cleanup;
     if(!worker){
         close(start[1]);close(notice[0]);close(movie_fd);
+        /* The forked child has its own near heap and never reads video.
+         * Reclaim these inherited allocations here, not in the player:
+         * a max-size index and 16K packet otherwise leave too little room
+         * for the child's 4K PCM block. The parent's copies remain intact. */
+        free(video_index);free(video_packet);
         feed(pcm,dsp,start[0],notice[1],(unsigned)value,length);
     }
     gate=start[1];start[1]=-1;
