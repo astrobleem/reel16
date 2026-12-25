@@ -87,6 +87,33 @@ static int solid_color(const unsigned char *src,unsigned wide,unsigned *color)
     return 1;
 }
 
+/* The transparent GC leaves zero bits alone. Omit only contiguous empty
+ * edge rows, keeping the original color order, width and word pitch. No
+ * repacking, new mask allocation, or change to the opaque pair path.
+ * Narrow one-word bands keep the existing direct submission. */
+static int mask_row_used(const GR_BITMAP *row,unsigned wide)
+{
+    while(wide--)if(*row++)return 1;
+    return 0;
+}
+static __attribute__((noinline)) void transparent_bitmap(unsigned col,unsigned left,
+                                                        unsigned band,unsigned wide)
+{
+    GR_BITMAP *mask=masks[col];
+    unsigned y=band*BAND,height=BAND;
+    if(wide>1){
+        GR_BITMAP *tail=mask+wide*(BAND-1);
+        /* A color in used necessarily has at least one nonzero word. */
+        while(height>1&&!mask_row_used(mask,wide)){
+            mask+=wide;++y;--height;
+        }
+        while(height>1&&!mask_row_used(tail,wide)){
+            tail-=wide;--height;
+        }
+    }
+    GrBitmap(win,gc,left*16,y,wide*16,height,mask);
+}
+
 /* The stock ELKS server has no GrArea. Submit monochrome masks per color
  * through GrBitmap instead, not pixel-by-pixel client/server requests. */
 static void paint(void)
@@ -148,7 +175,7 @@ static void paint(void)
             GrBitmap(win,pair_gc,left*16,band*BAND,wide*16,BAND,masks[fg]);
         }else for(col=0;col<16;col++)if(used&(1U<<col)){
             GrSetGCForeground(gc,palette[col]);
-            GrBitmap(win,gc,left*16,band*BAND,wide*16,BAND,masks[col]);
+            transparent_bitmap(col,left,band,wide);
         }
 band_done:
         if((band&3)==3)events();
