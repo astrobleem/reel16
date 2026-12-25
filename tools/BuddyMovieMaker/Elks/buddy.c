@@ -29,6 +29,10 @@ static int cached;
 static int snapshot_ready;
 static U32 preload_ms,startup_ms,cache_bytes,cache_copy_bytes,owned_start;
 static int file=-1;
+/* Stream complete small frames into the existing packet allocation.
+ * A valid window is never shared with the PCM worker or -p cache. */
+static U32 stream_start;
+static unsigned stream_size;
 static U32 pcm_offset;
 static U32 start,elapsed,read_ms,check_ms,draw_ms,max_read,max_poll,poll_at,video_bytes;
 static const char *error="",*reason="Complete";
@@ -122,6 +126,7 @@ static int open_movie(const char *path,U32 expected)
 {
     U8 h[24];U32 head,size,span,video_end;struct stat st;
     int embedded;
+    stream_size=0;
     file=open(path,O_RDONLY);
     if(file<0){error="cannot open movie";return 0;}
     if(fstat(file,&st)<0||!S_ISREG(st.st_mode)||st.st_size<0){error="not a regular movie file";return 0;}
@@ -150,10 +155,10 @@ static int open_movie(const char *path,U32 expected)
     if(!packet){error="not enough memory for frame packet";return 0;}
     return 1;
 }
-static int valid_frame(unsigned n)
+static int valid_frame(const U8 *data,unsigned n)
 {
-    unsigned len=word(packet);
-    if(!len||len>n-2||!validate_packet(packet+2,len)){error="invalid run packet";return 0;}
+    unsigned len=word(data);
+    if(!len||len>n-2||!validate_packet(data+2,len)){error="invalid run packet";return 0;}
     return 1;
 }
 /* Download checking is read-only. Walk every packet, even those playback
@@ -174,7 +179,7 @@ static int verify_download(const char *count,const char *path)
     for(i=0;i<frames;i++){
         if(frame_bounds(i,&n)!=pos){error="invalid decoded frame index";goto done;}
         if(!exact(packet,n)){error="frame read failed";goto done;}
-        if(!valid_frame(n))goto done;
+        if(!valid_frame(packet,n))goto done;
         pos+=n;
     }
     if(pos!=last_offset){error="invalid decoded frame index";goto done;}
@@ -210,10 +215,41 @@ static int preload_movie(void)
     }
     cache_bytes=bytes;cached=1;preload_ms=clock_ms()-t;return 1;
 }
+/* Read no more than a normal exact() chunk ahead; use only whole
+ * admitted packets, never the embedded PCM tail. When playback jumps,
+ * fetch the requested frame only. A window hit still pumps events. */
+static const U8 *stream_frame(U32 frame,U32 pos,unsigned n)
+{
+    U32 delta;
+    unsigned fetch=n,cap=max_packet,next,i;
+    if(stream_size && pos>=stream_start){
+        delta=pos-stream_start;
+        if(delta<stream_size && n<=stream_size-(unsigned)delta){
+            if(!frame_pump())return 0;
+            return packet+(unsigned)delta;
+        }
+    }
+    stream_size=0;
+    if(cap>4096U)cap=4096U;
+    if(last!=0xffffffffUL && frame==last+1UL && n<cap){
+        for(i=(unsigned)frame+1U;i<(unsigned)frames;i++){
+            next=get_span(i)<<9;
+            if(next>cap-fetch)break;
+            fetch+=next;
+        }
+    }
+    if(lseek(file,(long)pos,SEEK_SET)!=(long)pos||!exact(packet,fetch)){
+        error="frame read failed";return 0;
+    }
+    video_bytes+=fetch;
+    stream_start=pos;stream_size=fetch;
+    return packet;
+}
 static int draw_frame(U32 frame,int opening)
 {
     unsigned n,off,chunk;
     U32 pos=frame_bounds(frame,&n),t=clock_ms(),spent;
+    const U8 *data=packet;
     if(cached){
         for(off=0;off<n;off+=chunk){
             chunk=n-off;if(chunk>4096)chunk=4096;
@@ -222,19 +258,17 @@ static int draw_frame(U32 frame,int opening)
             if(!frame_pump())return 0;
         }
     }else{
-        if(lseek(file,(long)pos,SEEK_SET)!=(long)pos||!exact(packet,n)){
-            error="frame read failed";return 0;
-        }
-        video_bytes+=n;
+        data=stream_frame(frame,pos,n);
+        if(!data)return 0;
     }
     spent=clock_ms()-t;read_ms+=spent;if(!cached&&spent>max_read)max_read=spent;
     if(!opening&&clock_ms()-start>=duration)return 1;
-    t=clock_ms();if(!valid_frame(n))return 0;
+    t=clock_ms();if(!valid_frame(data,n))return 0;
     check_ms+=clock_ms()-t;t=clock_ms();
     /* An interrupted decoder can have changed only part of its image.
      * Do not label that image with the last fully delivered frame. */
     snapshot_ready=0;
-    if(!render_packet(packet+2))return 0;
+    if(!render_packet(data+2))return 0;
     snapshot_ready=1;
     draw_ms+=clock_ms()-t;
     last=frame;rendered++;return 1;
