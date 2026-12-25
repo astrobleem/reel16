@@ -209,6 +209,9 @@ static void extend_dirty(unsigned band,unsigned cell,unsigned count)
     if(!dirty_right[band] || left<dirty_left[band])dirty_left[band]=left;
     if(right>dirty_right[band])dirty_right[band]=right;
 }
+/* The fill-prefix scan uses AX=source, DX=count, CX=value on 8086.
+ * It returns the first differing byte, including odd starts and tails. */
+extern unsigned __attribute__((regparmcall)) equal_prefix(const unsigned char *,unsigned,unsigned);
 static void write_cells(unsigned cell,unsigned count,unsigned char v,const unsigned char *src)
 {
     unsigned n,b;
@@ -221,7 +224,9 @@ static void write_cells(unsigned cell,unsigned count,unsigned char v,const unsig
             }
             src+=n;
         }else{
-            unsigned i;for(i=0;i<n;i++)if(image[cell+i]!=v)break;
+            unsigned i;
+            if(n>=8)i=equal_prefix(image+cell,n,v);
+            else for(i=0;i<n;i++)if(image[cell+i]!=v)break;
             if(i!=n){
                 if(!exposed && have_frame)extend_dirty(b,cell+i,n-i);
                 memset(image+cell+i,v,n-i);

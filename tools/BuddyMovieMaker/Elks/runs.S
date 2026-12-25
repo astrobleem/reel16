@@ -156,3 +156,56 @@ validate_packet:
  pop %bx
  ret
 .size validate_packet,.-validate_packet
+
+#ifdef BUDDY_NANOX
+/* AX source, DX count, CX byte value. Return the unchanged prefix,
+ * exactly as the byte loop did. Pairs never extend beyond count. */
+.global equal_prefix
+.type equal_prefix,@function
+equal_prefix:
+ push %bx
+ push %si
+ push %di
+ push %es
+ mov %ax,%di
+ mov %ax,%si
+ mov %dx,%bx
+ mov %cx,%ax
+ mov %al,%ah
+ push %ds
+ pop %es
+ cld
+ mov %dx,%cx
+ shr $1,%cx
+ jz .Lprefix_tail
+ repe scasw
+ jne .Lprefix_pair
+.Lprefix_tail:
+ test $1,%bx
+ jz .Lprefix_all
+ scasb
+ jne .Lprefix_byte
+.Lprefix_all:
+ mov %bx,%ax
+ jmp .Lprefix_done
+.Lprefix_pair:
+ /* SCASW has already advanced past the mismatching pair. Distinguish
+  * its first and second byte without another whole-buffer scan. */
+ sub $2,%di
+ cmp %al,(%di)
+ jne .Lprefix_count
+ inc %di
+ jmp .Lprefix_count
+.Lprefix_byte:
+ dec %di
+.Lprefix_count:
+ mov %di,%ax
+ sub %si,%ax
+.Lprefix_done:
+ pop %es
+ pop %di
+ pop %si
+ pop %bx
+ ret
+.size equal_prefix,.-equal_prefix
+#endif
