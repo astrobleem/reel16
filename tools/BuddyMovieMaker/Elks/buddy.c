@@ -27,6 +27,10 @@ static U32 frames,duration,rendered,last=0xffffffffUL;
 static unsigned fps,max_packet;
 static int cached;
 static int snapshot_ready;
+#ifdef BUDDY_NANOX
+static struct stat snapshot_pcm;
+static int snapshot_pcm_known;
+#endif
 static U32 preload_ms,startup_ms,cache_bytes,cache_copy_bytes,owned_start;
 static int file=-1;
 /* Stream complete small frames into the existing packet allocation.
@@ -153,6 +157,32 @@ static int open_movie(const char *path,U32 expected)
     if(!open_index(head,video_end))return 0;
     packet=malloc(max_packet);
     if(!packet){error="not enough memory for frame packet";return 0;}
+    return 1;
+}
+/* An optional snapshot must never truncate either input by accident.
+ * Check the named destination before playback and again before writing.
+ * A different existing regular snapshot may still be replaced. */
+static int snapshot_destination(const char *path)
+{
+    struct stat dst,src;
+    if(!path)return 1;
+    if(stat(path,&dst)<0){
+        if(errno==ENOENT)return 1;
+        error="cannot inspect snapshot destination";return 0;
+    }
+    if(!S_ISREG(dst.st_mode)){
+        error="snapshot destination is not a regular file";return 0;
+    }
+    if(fstat(file,&src)<0){error="cannot inspect movie input";return 0;}
+    if(dst.st_dev==src.st_dev && dst.st_ino==src.st_ino){
+        error="snapshot aliases movie input";return 0;
+    }
+#ifdef BUDDY_NANOX
+    if(snapshot_pcm_known && dst.st_dev==snapshot_pcm.st_dev &&
+       dst.st_ino==snapshot_pcm.st_ino){
+        error="snapshot aliases PCM input";return 0;
+    }
+#endif
     return 1;
 }
 static int valid_frame(const U8 *data,unsigned n)
@@ -314,6 +344,13 @@ int main(int argc,char **argv)
     if(!open_movie(path,0))goto done;
 #ifdef BUDDY_NANOX
     if(!sound&&!mute&&pcm_offset){sound=path;sound_offset=pcm_offset;}
+    if(shot&&sound&&!sound_offset){
+        if(stat(sound,&snapshot_pcm)<0){error="cannot inspect PCM input";goto done;}
+        snapshot_pcm_known=1;
+    }
+#endif
+    if(!snapshot_destination(shot))goto done;
+#ifdef BUDDY_NANOX
     if(sound){
         sound_error=sound_open(sound,duration,file,sound_offset,index_spans,packet);
         if(sound_error){error=sound_error;goto done;}
@@ -383,6 +420,7 @@ done:
     if(owned&&shot){
         if(!snapshot_ready)
             puts("snapshot=not-written (no complete current frame)");
+        else if(!snapshot_destination(shot))result=1;
         else if(!snapshot(shot)){error="snapshot write failed";result=1;}
     }
 #ifdef BUDDY_NANOX
