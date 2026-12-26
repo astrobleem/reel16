@@ -232,7 +232,6 @@ static int preload_movie(void)
 {
     U32 bytes=last_offset-first_offset,t=clock_ms(),off,read_at,spent;
     unsigned n;
-    if(bytes>61440UL){error="-p movie data exceeds 60K cache limit";return 0;}
     if(!movie_cache_open((unsigned)bytes)){error="not enough memory for -p cache";return 0;}
     if(lseek(file,(long)first_offset,SEEK_SET)!=(long)first_offset){error="preload seek failed";return 0;}
     for(off=0;off<bytes;off+=n){
@@ -342,6 +341,11 @@ int main(int argc,char **argv)
     }
     path=argv[arg];
     if(!open_movie(path,0))goto done;
+    /* This admitted video byte count is known before opening sound or
+     * the display. Do not start a server for an impossible cache request. */
+    if(preload&&last_offset-first_offset>61440UL){
+        error="-p movie data exceeds 60K cache limit";goto done;
+    }
 #ifdef BUDDY_NANOX
     if(!sound&&!mute&&pcm_offset){sound=path;sound_offset=pcm_offset;}
     if(shot&&sound&&!sound_offset){
