@@ -208,4 +208,46 @@ equal_prefix:
  pop %bx
  ret
 .size equal_prefix,.-equal_prefix
+
+/* AX end (one past), DX count, CX fill byte. Return matching suffix length.
+ * Explicit reverse word compares keep DF clear for asynchronous handlers.
+ * Odd starts/tails and a mismatch at either byte are bounded by count. */
+.global equal_suffix
+.type equal_suffix,@function
+equal_suffix:
+ push %bx
+ push %si
+ push %di
+ mov %ax,%di
+ mov %ax,%si
+ mov %dx,%bx
+ mov %cx,%ax
+ mov %al,%ah
+ mov %dx,%cx
+ shr $1,%cx
+ jz .Lsuffix_tail
+.Lsuffix_pair:
+ cmp %ax,-2(%di)
+ jne .Lsuffix_mismatch
+ sub $2,%di
+ loop .Lsuffix_pair
+.Lsuffix_tail:
+ test $1,%bx
+ jz .Lsuffix_count
+ cmp %al,-1(%di)
+ jne .Lsuffix_count
+ dec %di
+ jmp .Lsuffix_count
+.Lsuffix_mismatch:
+ cmp %al,-1(%di)
+ jne .Lsuffix_count
+ dec %di
+.Lsuffix_count:
+ mov %si,%ax
+ sub %di,%ax
+ pop %di
+ pop %si
+ pop %bx
+ ret
+.size equal_suffix,.-equal_suffix
 #endif

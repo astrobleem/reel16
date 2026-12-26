@@ -239,6 +239,9 @@ static void extend_dirty(unsigned band,unsigned cell,unsigned count)
 /* The fill-prefix scan uses AX=source, DX=count, CX=value on 8086.
  * It returns the first differing byte, including odd starts and tails. */
 extern unsigned __attribute__((regparmcall)) equal_prefix(const unsigned char *,unsigned,unsigned);
+/* Reverse compare only within the already changed fill span. The ASM leaves
+ * DS and the direction flag alone, and never crosses the validated span. */
+extern unsigned __attribute__((regparmcall)) equal_suffix(const unsigned char *,unsigned,unsigned);
 static void write_cells(unsigned cell,unsigned count,unsigned char v,const unsigned char *src)
 {
     unsigned n,b;
@@ -255,8 +258,17 @@ static void write_cells(unsigned cell,unsigned count,unsigned char v,const unsig
             if(n>=8)i=equal_prefix(image+cell,n,v);
             else for(i=0;i<n;i++)if(image[cell+i]!=v)break;
             if(i!=n){
-                if(!exposed && have_frame)extend_dirty(b,cell+i,n-i);
-                memset(image+cell+i,v,n-i);
+                unsigned changed=n-i;
+                if(!exposed && have_frame){
+                    /* A fill may have an equal suffix as well as a prefix.
+                     * Trim only when it can avoid dirty expansion.  Full
+                     * dirty bands and small/dense fills keep the old path. */
+                    if(changed>=8 && (dirty_left[b]||dirty_right[b]!=WORDS) &&
+                       image[cell+n-1]==v)
+                        changed-=equal_suffix(image+cell+n,changed,v);
+                    extend_dirty(b,cell+i,changed);
+                }
+                memset(image+cell+i,v,changed);
             }
         }
         cell+=n;count-=n;
